@@ -20,7 +20,13 @@
 
 #include "openvk.h"
 
+#include "auth.h"
+#include "http.h"
+
 #include <libpurple/debug.h>
+#include <libpurple/request.h>
+
+#include <string.h>
 
 OpenVkConnection *
 openvk_connection_new(PurpleConnection *gc)
@@ -33,6 +39,7 @@ openvk_connection_new(PurpleConnection *gc)
 	conn->gc = gc;
 	conn->account = purple_connection_get_account(gc);
 	conn->closing = FALSE;
+	conn->auth_state = OPENVK_AUTH_STATE_NONE;
 
 	gc->proto_data = conn;
 	return conn;
@@ -44,10 +51,42 @@ openvk_connection_free(OpenVkConnection *conn)
 	if (conn == NULL)
 		return;
 
+	if (conn->request != NULL) {
+		openvk_http_request_cancel(conn->request);
+		conn->request = NULL;
+	}
+
 	if (conn->gc != NULL && conn->gc->proto_data == conn)
 		conn->gc->proto_data = NULL;
 
+	if (conn->token != NULL) {
+		memset(conn->token, 0, strlen(conn->token));
+		g_free(conn->token);
+	}
+
+	g_free(conn->api_base);
+	g_free(conn->api_version);
 	g_free(conn);
+}
+
+void
+openvk_connection_error(OpenVkConnection *conn, PurpleConnectionError reason,
+                        const char *message)
+{
+	if (conn == NULL || conn->gc == NULL || conn->closing)
+		return;
+
+	conn->closing = TRUE;
+
+	/*
+	 * Do not log the description here.  libpurple logs it in its own
+	 * "connection" category, and the description must already be safe:
+	 * it must never contain a password, token, or raw server response.
+	 */
+	purple_debug_info(OPENVK_DEBUG_CATEGORY,
+	                  "connection error (reason %d)", (gint)reason);
+
+	purple_connection_error_reason(conn->gc, reason, message);
 }
 
 const char *
@@ -70,6 +109,28 @@ openvk_account_get_auth_mode(PurpleAccount *account)
 	return (value != NULL && *value != '\0') ? value : OPENVK_DEFAULT_AUTH_MODE;
 }
 
+const char *
+openvk_account_get_api_version(PurpleAccount *account)
+{
+	const char *value;
+
+	value = purple_account_get_string(account, "api_version",
+	                                  OPENVK_DEFAULT_API_VERSION);
+	return (value != NULL && *value != '\0') ? value
+	                                        : OPENVK_DEFAULT_API_VERSION;
+}
+
+const char *
+openvk_account_get_client_name(PurpleAccount *account)
+{
+	const char *value;
+
+	value = purple_account_get_string(account, "client_name",
+	                                  OPENVK_DEFAULT_CLIENT_NAME);
+	return (value != NULL && *value != '\0') ? value
+	                                        : OPENVK_DEFAULT_CLIENT_NAME;
+}
+
 void
 openvk_login(PurpleAccount *account)
 {
@@ -83,23 +144,14 @@ openvk_login(PurpleAccount *account)
 
 	conn = openvk_connection_new(gc);
 	g_return_if_fail(conn != NULL);
+
 	purple_connection_set_state(gc, PURPLE_CONNECTING);
 	purple_connection_set_display_name(gc, purple_account_get_username(account));
 
-	purple_debug_info(OPENVK_DEBUG_CATEGORY,
-	                  "login requested for %s (api base %s, auth mode %s)",
-	                  purple_account_get_username(account),
-	                  openvk_account_get_api_base(account),
+	purple_debug_info(OPENVK_DEBUG_CATEGORY, "login requested (auth mode %s)",
 	                  openvk_account_get_auth_mode(account));
 
-	/*
-	 * M0 is intentionally a loadable skeleton.  The real login state machine
-	 * arrives with the HTTP/API layer in M1.
-	 */
-	purple_connection_error_reason(
-	    gc,
-	    PURPLE_CONNECTION_ERROR_OTHER_ERROR,
-	    "OpenVK login is not implemented yet. This is the M0 skeleton plugin.");
+	openvk_auth_start(conn);
 }
 
 void
@@ -112,6 +164,14 @@ openvk_close(PurpleConnection *gc)
 	conn = gc->proto_data;
 	if (conn != NULL) {
 		conn->closing = TRUE;
+
+		purple_request_close_with_handle(gc);
+
+		if (conn->request != NULL) {
+			openvk_http_request_cancel(conn->request);
+			conn->request = NULL;
+		}
+
 		openvk_connection_free(conn);
 	}
 

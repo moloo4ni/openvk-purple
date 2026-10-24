@@ -11,20 +11,43 @@
 #define OPENVK_DEBUG_CATEGORY "openvk"
 #define OPENVK_DEFAULT_API_BASE "https://api.openvk.org"
 #define OPENVK_DEFAULT_AUTH_MODE "password"
+#define OPENVK_DEFAULT_API_VERSION "5.131"
+#define OPENVK_DEFAULT_CLIENT_NAME "openvk_purple"
 
 typedef struct _OpenVkConnection OpenVkConnection;
+typedef struct _OpenVkHttpRequest OpenVkHttpRequest;
+
+typedef enum {
+	OPENVK_AUTH_STATE_NONE = 0,
+	OPENVK_AUTH_STATE_TOKEN,
+	OPENVK_AUTH_STATE_2FA,
+	OPENVK_AUTH_STATE_PROFILE,
+	OPENVK_AUTH_STATE_CONNECTED
+} OpenVkAuthState;
 
 struct _OpenVkConnection {
 	PurpleConnection *gc;
 	PurpleAccount *account;
 	gboolean closing;
+	gchar *api_base;
+	gchar *api_version;
+	gchar *token;
+	gint64 user_id;
+	OpenVkAuthState auth_state;
+	guint twofa_attempts;
+	OpenVkHttpRequest *request;
 };
 
 OpenVkConnection *openvk_connection_new(PurpleConnection *gc);
 void openvk_connection_free(OpenVkConnection *conn);
+void openvk_connection_error(OpenVkConnection *conn,
+                             PurpleConnectionError reason,
+                             const char *message);
 
 const char *openvk_account_get_api_base(PurpleAccount *account);
 const char *openvk_account_get_auth_mode(PurpleAccount *account);
+const char *openvk_account_get_api_version(PurpleAccount *account);
+const char *openvk_account_get_client_name(PurpleAccount *account);
 
 void openvk_login(PurpleAccount *account);
 void openvk_close(PurpleConnection *gc);

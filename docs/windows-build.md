@@ -7,6 +7,10 @@ libpurple's built-in HTTP client and a vendored copy of cJSON instead.
 
 The Windows build is cross-compiled from Linux with MinGW-w64.
 
+M1 adds the HTTP/API layer and authentication. After installing the DLL you can
+add an OpenVK account, log in with a password or token, and complete a 2FA
+prompt. Messaging and chats are still placeholders in M1.
+
 ## Why `_USE_32BIT_TIME_T` is required
 
 `libpurple.dll` in the Pidgin 2.14.14 Windows build imports the 32-bit
@@ -47,7 +51,9 @@ The build script:
    UCRT, while Pidgin 2.14.14 and Windows 7 use `msvcrt.dll`);
 5. verifies the PE architecture and runtime imports.
 
-The output is `build-win32/openvk.dll`.
+The output is `build-win32/openvk.dll`. The expected runtime imports are
+`KERNEL32.dll`, `libglib-2.0-0.dll`, `libpurple.dll`, and `msvcrt.dll`. The
+script fails if libsoup, json-glib, libgcc, UCRT, or `api-ms-win-crt-*` appears.
 
 ## Install in the VM
 
@@ -62,6 +68,8 @@ The output is `build-win32/openvk.dll`.
 
 5. Check that the OpenVK protocol appears in the account type list and that
    the debug log contains the `openvk` lines.
+6. Add an account with `https://api.openvk.org` and test password login,
+   token login, and password + 2FA. See `docs/m1-test-checklist.md`.
 
 ### Protocol icon
 
@@ -80,8 +88,8 @@ displayed at 48x48 and breaks the protocol list layout.
 
 The `install-openvk-test.cmd` script in the test share does this. If Pidgin is
 installed under `Program Files`, run the script as administrator or copy the
-files manually. Restart Pidgin after changing the icons. The icon is optional
-for M0, but it should be present for the final test.
+files manually. Restart Pidgin after changing the icons. The icon is optional,
+but it is included in the test share and should be present for the final test.
 
 ## Troubleshooting
 
@@ -97,3 +105,16 @@ for M0, but it should be present for the final test.
   `pixmaps\pidgin\protocols\16\openvk.png`.
 - **No `openvk` debug lines** — start Pidgin with `-d` from a command prompt;
   the shortcut may not pass arguments.
+- **Invalid API base URL** — use an API base such as
+  `https://api.openvk.org`, not a web page URL. Do not add a query, fragment,
+  username, or password; the port must be numeric and in range.
+- **Login fails with error 28** — check the OpenVK login and password. In token
+  mode, the token is invalid or revoked; create a new one.
+- **Two-factor prompt keeps appearing** — the code is wrong or expired. TOTP
+  codes change every 30 seconds; the plugin allows three attempts.
+- **The account goes offline after a timeout** — the API did not answer within
+  30 seconds. Check the network and the instance status, then reconnect.
+- **Credentials in `accounts.xml`** — Pidgin stores the password or token there
+  when **Remember password** is enabled. The plugin does not write credential
+  files. Delete the profile after testing or use token mode with a revocable
+  token.

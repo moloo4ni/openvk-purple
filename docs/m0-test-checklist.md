@@ -1,6 +1,8 @@
-# M0 test checklist
+# M0 test checklist (historical)
 
 M0 is the loadable-protocol skeleton. It does not perform any network requests.
+This checklist is kept for history. The current acceptance checks are in
+`docs/m1-test-checklist.md`.
 
 ## Linux
 

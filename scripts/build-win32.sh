@@ -55,9 +55,10 @@ python3 "$ROOT/scripts/gen-def.py" "$PIDGIN_WIN/libpurple.dll" "$OUT/libpurple.d
 "$DLLTOOL" -d "$OUT/libpurple.def" -D libpurple.dll \
 	-l "$OUT/import/libpurple.dll.a"
 
-mapfile -t SOURCES < <(find "$ROOT/src" -maxdepth 1 -name '*.c' -print | sort)
+mapfile -t SOURCES < <(find "$ROOT/src" "$ROOT/third_party/cjson" \
+	-maxdepth 1 -name '*.c' -print | sort)
 if [[ ${#SOURCES[@]} -eq 0 ]]; then
-	echo "error: no sources found in $ROOT/src" >&2
+	echo "error: no sources found in $ROOT/src or $ROOT/third_party/cjson" >&2
 	exit 1
 fi
 
@@ -73,6 +74,7 @@ CFLAGS=(
 	-D_WIN32_WINNT=0x0601
 	-DWIN32_LEAN_AND_MEAN
 	-I"$ROOT/src"
+	-I"$ROOT/third_party/cjson"
 	-I"$PIDGIN_SRC"
 	-I"$PIDGIN_SRC/libpurple"
 	-I"$GTK/include/glib-2.0"

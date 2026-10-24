@@ -117,7 +117,7 @@ openvk_join_chat(PurpleConnection *gc, GHashTable *components)
 	                  chat_id != NULL ? chat_id : "(none)");
 	purple_notify_error(gc, "OpenVK",
 	                    "OpenVK chat support is not implemented yet.",
-	                    "This is the M0 skeleton plugin.");
+	                    "Group chats arrive in a later milestone.");
 }
 
 static char *
@@ -161,7 +161,7 @@ openvk_send_im(PurpleConnection *gc, const char *who, const char *message,
 
 	purple_notify_error(gc, "OpenVK",
 	                    "OpenVK messaging is not implemented yet.",
-	                    "This is the M0 skeleton plugin.");
+	                    "Personal dialogs arrive in a later milestone.");
 	return -1;
 }
 
@@ -315,7 +315,12 @@ openvk_prpl_init(void)
 	    g_list_append(openvk_prpl_info.protocol_options, option);
 
 	option = purple_account_option_string_new(
-	    "API version", "api_version", "5.131");
+	    "Client name", "client_name", OPENVK_DEFAULT_CLIENT_NAME);
+	openvk_prpl_info.protocol_options =
+	    g_list_append(openvk_prpl_info.protocol_options, option);
+
+	option = purple_account_option_string_new(
+	    "API version", "api_version", OPENVK_DEFAULT_API_VERSION);
 	openvk_prpl_info.protocol_options =
 	    g_list_append(openvk_prpl_info.protocol_options, option);
 

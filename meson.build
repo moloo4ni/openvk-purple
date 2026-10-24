@@ -39,12 +39,20 @@ sources = files(
   'src/plugin.c',
   'src/openvk.c',
   'src/prpl.c',
+  'src/http.c',
+  'src/json.c',
+  'src/api.c',
+  'src/auth.c',
+  'third_party/cjson/cJSON.c',
 )
+
+plugin_inc = include_directories('src', 'third_party/cjson')
 
 openvk = shared_module(
   'openvk',
   sources,
   name_prefix: '',
+  include_directories: plugin_inc,
   dependencies: [glib_dep, purple_dep],
   c_args: [
     '-DPURPLE_PLUGINS',
@@ -54,6 +62,36 @@ openvk = shared_module(
   install: true,
   install_dir: plugin_dir,
 )
+
+test_c_args = [
+  '-DGLIB_VERSION_MAX_ALLOWED=GLIB_VERSION_2_28',
+  '-DGLIB_VERSION_MIN_REQUIRED=GLIB_VERSION_2_28',
+]
+
+test_json = executable(
+  'test-json',
+  files(
+    'tests/test-json.c',
+    'src/json.c',
+    'third_party/cjson/cJSON.c',
+  ),
+  include_directories: plugin_inc,
+  dependencies: [glib_dep],
+  c_args: test_c_args,
+)
+test('json', test_json)
+
+test_api = executable(
+  'test-api',
+  files(
+    'tests/test-api.c',
+    'src/api.c',
+  ),
+  include_directories: plugin_inc,
+  dependencies: [glib_dep, purple_dep],
+  c_args: test_c_args,
+)
+test('api', test_api)
 
 protocol_icon_dir = pidgin_datadir / 'pixmaps/pidgin/protocols'
 install_data(
