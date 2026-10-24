@@ -25,17 +25,18 @@ PIDGIN_DATADIR="$(pkg-config --variable=datadir pidgin 2>/dev/null || echo /usr/
 SYSTEM_ICON_DIR="${OPENVK_ICON_DIR:-$PIDGIN_DATADIR/pixmaps/pidgin/protocols}"
 USER_ICON_DIR="$HOME/.purple/pixmaps/pidgin/protocols"
 
+# Pidgin expects a PNG of exactly the directory's size in each directory.
 # Keep a copy in the profile too.  This is harmless, and some third-party
 # themes/plugins look there.
 for size in 16 22 48; do
 	mkdir -p "$USER_ICON_DIR/$size"
-	cp "$ROOT/data/openvk.png" "$USER_ICON_DIR/$size/openvk.png"
+	cp "$ROOT/data/openvk-$size.png" "$USER_ICON_DIR/$size/openvk.png"
 done
 
 if [[ -w "$SYSTEM_ICON_DIR" ]]; then
 	for size in 16 22 48; do
 		mkdir -p "$SYSTEM_ICON_DIR/$size"
-		cp "$ROOT/data/openvk.png" "$SYSTEM_ICON_DIR/$size/openvk.png"
+		cp "$ROOT/data/openvk-$size.png" "$SYSTEM_ICON_DIR/$size/openvk.png"
 	done
 	echo "installed system protocol icons to $SYSTEM_ICON_DIR"
 else
@@ -44,7 +45,7 @@ else
 	echo "      $SYSTEM_ICON_DIR"
 	echo "      That directory is not writable. To install the icon, run:"
 	for size in 16 22 48; do
-		echo "      doas install -Dm644 '$ROOT/data/openvk.png' '$SYSTEM_ICON_DIR/$size/openvk.png'"
+		echo "      doas install -Dm644 '$ROOT/data/openvk-$size.png' '$SYSTEM_ICON_DIR/$size/openvk.png'"
 	done
 fi
 

@@ -27,7 +27,8 @@ Inputs:
 
 - `pidgin-2.14.14-offline.exe`;
 - `openvk.dll` (32-bit, built by `scripts/build-win32.sh`);
-- `openvk.png` and `install-openvk-test.cmd` from the test share.
+- `openvk-16.png`, `openvk-22.png`, `openvk-48.png`, and
+  `install-openvk-test.cmd` from the test share.
 
 Steps:
 
@@ -35,12 +36,16 @@ Steps:
 2. Close Pidgin if it is running.
 3. Run `install-openvk-test.cmd`. It copies:
    - `openvk.dll` to `%APPDATA%\.purple\plugins\openvk.dll`;
-   - `openvk.png` to `<Pidgin install>\pixmaps\pidgin\protocols\{16,22,48}\openvk.png`.
+   - `openvk-16.png`, `openvk-22.png`, and `openvk-48.png` to
+     `<Pidgin install>\pixmaps\pidgin\protocols\{16,22,48}\openvk.png`.
 
+   Each file has the exact size of its destination directory. Pidgin does not
+   scale protocol icons; a 48x48 file in the `16` directory is displayed at
+   48x48.
    Pidgin 2 on Windows uses the Pidgin installation root as its data directory,
    not `%APPDATA%\.purple`. If the script cannot write the icon, run it as
-   administrator from the same Windows account, or copy `openvk.png` into the
-   three directories manually.
+   administrator from the same Windows account, or copy the three files into
+   the matching directories manually.
 4. Start Pidgin.
 5. Open `Accounts -> Manage Accounts -> Add`.
 6. Confirm that **OpenVK** appears in the protocol list with the OpenVK logo

@@ -66,14 +66,17 @@ The output is `build-win32/openvk.dll`.
 ### Protocol icon
 
 Pidgin 2 on Windows resolves its compiled-in data directory to the Pidgin
-installation root, not to the user profile. The protocol icon therefore has to
-be installed as:
+installation root, not to the user profile. Each size directory must contain a
+PNG with exactly that size:
 
 ```
-<Pidgin install>\pixmaps\pidgin\protocols\16\openvk.png
-<Pidgin install>\pixmaps\pidgin\protocols\22\openvk.png
-<Pidgin install>\pixmaps\pidgin\protocols\48\openvk.png
+data/openvk-16.png  ->  <Pidgin install>\pixmaps\pidgin\protocols\16\openvk.png
+data/openvk-22.png  ->  <Pidgin install>\pixmaps\pidgin\protocols\22\openvk.png
+data/openvk-48.png  ->  <Pidgin install>\pixmaps\pidgin\protocols\48\openvk.png
 ```
+
+Pidgin loads the file without scaling it. A 48x48 icon in the `16` directory is
+displayed at 48x48 and breaks the protocol list layout.
 
 The `install-openvk-test.cmd` script in the test share does this. If Pidgin is
 installed under `Program Files`, run the script as administrator or copy the
@@ -89,5 +92,8 @@ for M0, but it should be present for the final test.
   is 32-bit (`file openvk.dll`).
 - **Plugin is not listed** — check that the file is in the `plugins`
   directory, has a `.dll` extension, and that Pidgin was restarted.
+- **Protocol icon is too large** — the file in the `16` directory is not 16x16.
+  Pidgin does not scale protocol icons; install `openvk-16.png` as
+  `pixmaps\pidgin\protocols\16\openvk.png`.
 - **No `openvk` debug lines** — start Pidgin with `-d` from a command prompt;
   the shortcut may not pass arguments.

@@ -56,12 +56,18 @@ openvk = shared_module(
 )
 
 protocol_icon_dir = pidgin_datadir / 'pixmaps/pidgin/protocols'
-foreach size : ['16', '22', '48']
-  install_data(
-    'data/openvk.png',
-    install_dir: protocol_icon_dir / size,
-  )
-endforeach
+install_data(
+  'data/openvk-16.png',
+  install_dir: protocol_icon_dir / '16',
+)
+install_data(
+  'data/openvk-22.png',
+  install_dir: protocol_icon_dir / '22',
+)
+install_data(
+  'data/openvk-48.png',
+  install_dir: protocol_icon_dir / '48',
+)
 
 summary({
   'Plugin directory': plugin_dir,
