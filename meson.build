@@ -62,10 +62,6 @@ foreach size : ['16', '22', '48']
     install_dir: protocol_icon_dir / size,
   )
 endforeach
-install_data(
-  'data/openvk.svg',
-  install_dir: protocol_icon_dir / '16/scalable',
-)
 
 summary({
   'Plugin directory': plugin_dir,
