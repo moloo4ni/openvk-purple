@@ -27,18 +27,27 @@ Inputs:
 
 - `pidgin-2.14.14-offline.exe`;
 - `openvk.dll` (32-bit, built by `scripts/build-win32.sh`);
-- optional `openvk.png` and `install-openvk-test.cmd` from the test share.
+- `openvk.png` and `install-openvk-test.cmd` from the test share.
 
 Steps:
 
 1. Install Pidgin 2.14.14.
-2. Copy `openvk.dll` to `%APPDATA%\.purple\plugins\openvk.dll`.
-3. Start Pidgin.
-4. Open `Accounts -> Manage Accounts -> Add`.
-5. Confirm that **OpenVK** appears in the protocol list.
-6. Select OpenVK and click Add. For M0, any non-empty placeholder values are
+2. Close Pidgin if it is running.
+3. Run `install-openvk-test.cmd`. It copies:
+   - `openvk.dll` to `%APPDATA%\.purple\plugins\openvk.dll`;
+   - `openvk.png` to `<Pidgin install>\pixmaps\pidgin\protocols\{16,22,48}\openvk.png`.
+
+   Pidgin 2 on Windows uses the Pidgin installation root as its data directory,
+   not `%APPDATA%\.purple`. If the script cannot write the icon, run it as
+   administrator from the same Windows account, or copy `openvk.png` into the
+   three directories manually.
+4. Start Pidgin.
+5. Open `Accounts -> Manage Accounts -> Add`.
+6. Confirm that **OpenVK** appears in the protocol list with the OpenVK logo
+   icon.
+7. Select OpenVK and click Add. For M0, any non-empty placeholder values are
    enough (for example `testuser` / `testpass`); no network request is made.
-7. Confirm the expected M0 error appears.
+8. Confirm the expected M0 error appears.
 
 Useful checks on the DLL:
 

@@ -63,10 +63,22 @@ The output is `build-win32/openvk.dll`.
 5. Check that the OpenVK protocol appears in the account type list and that
    the debug log contains the `openvk` lines.
 
-The plugin icon is copied to the Pidgin profile by `scripts/install-dev.sh`
-on Linux. On Windows, copy `data/openvk.png` to the matching
-`pixmaps\pidgin\protocols\<size>\openvk.png` directories under
-`%APPDATA%\.purple` if the icon is missing.
+### Protocol icon
+
+Pidgin 2 on Windows resolves its compiled-in data directory to the Pidgin
+installation root, not to the user profile. The protocol icon therefore has to
+be installed as:
+
+```
+<Pidgin install>\pixmaps\pidgin\protocols\16\openvk.png
+<Pidgin install>\pixmaps\pidgin\protocols\22\openvk.png
+<Pidgin install>\pixmaps\pidgin\protocols\48\openvk.png
+```
+
+The `install-openvk-test.cmd` script in the test share does this. If Pidgin is
+installed under `Program Files`, run the script as administrator or copy the
+files manually. Restart Pidgin after changing the icons. The icon is optional
+for M0, but it should be present for the final test.
 
 ## Troubleshooting
 

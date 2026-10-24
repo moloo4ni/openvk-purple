@@ -92,6 +92,19 @@ Copy it to the Windows VM through `win7share`, then place it in:
 %APPDATA%\.purple\plugins\openvk.dll
 ```
 
+Pidgin 2 on Windows reads protocol icons from its installation root, so install
+`data/openvk.png` as:
+
+```
+<Pidgin install>\pixmaps\pidgin\protocols\16\openvk.png
+<Pidgin install>\pixmaps\pidgin\protocols\22\openvk.png
+<Pidgin install>\pixmaps\pidgin\protocols\48\openvk.png
+```
+
+The icon is optional, but without it Pidgin shows a generic protocol icon.
+Restart Pidgin after installing it. The test share's
+`install-openvk-test.cmd` installs both the plugin and the icon.
+
 Run Pidgin with debug output:
 
 ```bat
