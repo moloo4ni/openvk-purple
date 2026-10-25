@@ -38,9 +38,13 @@ The chat and IM callbacks are still placeholders. They show a clear "not
 implemented yet" notice instead of pretending that a message was sent.
 
 M1 has been exercised against the local mock server and against the real
-`https://api.openvk.org` error path. A successful login with a real OpenVK
-account and final acceptance in Pidgin 2.14.14 on Windows 7 still need to be
-done with the user's credentials and VM.
+`https://api.openvk.org` error path. Password login with a real OpenVK account
+has also been confirmed in Pidgin 2.14.14 on Windows 7: the account reached the
+**Available** state and Pidgin reported no errors. The test account has no 2FA,
+so the real 2FA flow and real token-mode login remain unverified; both are
+covered by the mock server. The exact Windows DLL build, a debug-log leak check,
+and a final screenshot were not recorded for that run. See
+`docs/m1-test-checklist.md` for the remaining acceptance items.
 
 ## Target
 

@@ -11,9 +11,14 @@ Current status:
   HTML, invalid JSON, IM-disabled error, connection refused, invalid API base,
   30-second timeout, and cancellation: passing.
 - Real HTTPS error path: passing against `https://api.openvk.org`.
-- Successful login with a real OpenVK account: **pending the user's
-  credentials**.
-- Pidgin 2.14.14 on Windows 7: **pending the user's VM test**.
+- Real password login: passed in Pidgin on Windows 7. Pidgin showed
+  **Доступен** and the user reported no errors.
+- Real token login: not run. Token mode is covered by the mock server.
+- Real 2FA: not run. The test account does not have 2FA enabled.
+- Windows debug-log leak check and final screenshot: not recorded.
+- Exact Windows DLL build used for the real login: not recorded; the current
+  `win7share/openvk.dll` is the latest 32-bit Windows build from this
+  repository.
 
 ## Linux build and automated tests
 
@@ -112,19 +117,31 @@ Only Pidgin's normal profile files should appear.
 
 ## Real OpenVK account tests
 
-These tests need the user's test account. They are the remaining M1 acceptance
-items.
+The password item was completed on 2026-10-24 in the Windows 7 VM. The
+remaining items need a real token and, for the 2FA item, an account with 2FA
+enabled. Use `https://api.openvk.org`, not the mock server.
 
-Use `https://api.openvk.org` and the real login. Do not use the mock server.
+Recorded result:
 
-- [ ] password login succeeds;
-- [ ] the Pidgin account goes online and shows the OpenVK display name;
+- Password mode connected a real OpenVK account in Pidgin on Windows 7.
+- Pidgin showed **Доступен**; the user reported no errors.
+- The test account does not have 2FA enabled.
+- The exact DLL build used was not recorded. The current
+  `win7share/openvk.dll` is the latest 32-bit build from this repository.
+- Token mode, wrong-password, revoked-token, debug-log, and screenshot checks
+  were not part of this run.
+
+Checklist:
+
+- [x] password login succeeds;
+- [x] the Pidgin account goes online (status **Доступен**);
+- [ ] the display name matches the OpenVK profile (not separately recorded);
 - [ ] token login succeeds with a fresh token;
-- [ ] password + 2FA succeeds;
+- [ ] password + 2FA succeeds (the test account has no 2FA);
 - [ ] a wrong password gives a clear authentication error;
 - [ ] a revoked or mistyped token gives a clear authentication error;
-- [ ] the 30-second timeout is not hit during a normal login;
-- [ ] the plugin log contains no password or token.
+- [x] the 30-second timeout is not hit during a normal login;
+- [ ] the plugin log contains no password or token (not separately checked).
 
 If the instance has the IM service disabled, record the exact error and whether
 the plugin's IM-disabled explanation appears.
@@ -165,11 +182,15 @@ In the Windows 7 VM:
    `install-openvk-test.cmd` does this).
 4. Start Pidgin from a command prompt with `pidgin.exe -d`.
 5. Add an OpenVK account with `https://api.openvk.org`.
-6. Test password login, token login, and password + 2FA.
-7. Confirm that the account goes online.
-8. Confirm that the debug log has the `openvk` lines and no password or token.
-9. Take a screenshot of the online account. Do not include credentials or
-   private messages in the screenshot.
+6. Test password login. This passed on 2026-10-24: Pidgin showed **Доступен**.
+7. Test token login and password + 2FA when a token or 2FA-enabled account is
+   available. Token login was not run; 2FA could not be tested because the
+   account has no 2FA.
+8. Confirm that the account goes online. Confirmed for password mode.
+9. Confirm that the debug log has the `openvk` lines and no password or token.
+   Not recorded for the 2026-10-24 run.
+10. Take a screenshot of the online account. Do not include credentials or
+    private messages in the screenshot. Not recorded for the 2026-10-24 run.
 
 Optional: run the mock server on the Linux host and use
 `http://<host-ip>:18080` from the VM. Start it with
