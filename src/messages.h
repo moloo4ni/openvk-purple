@@ -48,6 +48,8 @@ void openvk_messages_load_history(OpenVkConnection *conn,
 
 void openvk_messages_mark_read(OpenVkConnection *conn, gint64 peer_id);
 
+void openvk_messages_reset_peer(OpenVkConnection *conn, gint64 peer_id);
+
 void openvk_messages_fetch_by_id(OpenVkConnection *conn, gint64 peer_id,
                                  gint64 message_id, gint64 from_id,
                                  gboolean out, time_t date,

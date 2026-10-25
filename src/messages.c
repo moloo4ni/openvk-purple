@@ -709,29 +709,56 @@ openvk_messages_history_cb(OpenVkConnection *conn, const gchar *body, gsize len,
     im = purple_conversation_get_im_data(conv);
     username = purple_account_get_username(conn->account);
 
-    for (cursor = messages; cursor != NULL; cursor = cursor->next) {
-        OpenVkMessageItem *message = cursor->data;
-        gchar *formatted;
-        gchar *who;
-        PurpleMessageFlags flags;
-
-        if (openvk_messages_seen(conn, message->peer_id, message->id,
-                                 message->cmid)) {
-            openvk_messages_update_last(conn, message->peer_id, message->id);
-            continue;
+    {
+        GHashTable *inserted = purple_conversation_get_data(
+            conv, "openvk-history-inserted");
+        if (inserted == NULL) {
+            inserted = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
+                                            NULL);
+            purple_conversation_set_data(conv, "openvk-history-inserted",
+                                        inserted);
         }
 
-        openvk_messages_seen_add(conn, message->peer_id, message->id,
-                                message->cmid);
-        openvk_messages_update_last(conn, message->peer_id, message->id);
+        for (cursor = messages; cursor != NULL; cursor = cursor->next) {
+            OpenVkMessageItem *message = cursor->data;
+            gchar *formatted;
+            gchar *who;
+            PurpleMessageFlags flags;
+            gchar *key = openvk_messages_seen_key(message->peer_id,
+                                                  message->id);
+
+            if (g_hash_table_contains(inserted, key) ||
+                openvk_messages_seen(conn, message->peer_id, message->id,
+                                     message->cmid)) {
+                g_free(key);
+                openvk_messages_update_last(conn, message->peer_id,
+                                           message->id);
+                continue;
+            }
+
+            g_hash_table_insert(inserted, key, NULL);
+            openvk_messages_seen_add(conn, message->peer_id, message->id,
+                                    message->cmid);
+            openvk_messages_update_last(conn, message->peer_id, message->id);
 
         formatted = openvk_format_message(message->text, message->attachments);
         if (message->out) {
             who = g_strdup(username != NULL ? username : "me");
             flags = PURPLE_MESSAGE_SEND;
         } else {
-            who = openvk_messages_sender_name(conn, message->from_id,
-                                             conn->user_id);
+            gchar *canonical = openvk_messages_sender_name(conn, message->from_id,
+                                                          conn->user_id);
+            OpenVkPeer *peer = openvk_peer_lookup(conn, canonical);
+            const gchar *alias = (peer != NULL) ? openvk_peer_get_alias(peer)
+                                                 : NULL;
+
+            if (alias != NULL && *alias != '\0' &&
+                g_strcmp0(alias, canonical) != 0)
+                who = g_strdup(alias);
+            else
+                who = canonical;
+            if (who != canonical)
+                g_free(canonical);
             flags = PURPLE_MESSAGE_RECV;
         }
 
@@ -742,6 +769,7 @@ openvk_messages_history_cb(OpenVkConnection *conn, const gchar *body, gsize len,
 
         g_free(who);
         g_free(formatted);
+    }
     }
 
     g_list_free_full(messages, (GDestroyNotify)openvk_message_item_free);
@@ -845,6 +873,33 @@ openvk_messages_mark_read(OpenVkConnection *conn, gint64 peer_id)
     if (error != NULL) {
         g_clear_error(&error);
     }
+}
+
+void
+openvk_messages_reset_peer(OpenVkConnection *conn, gint64 peer_id)
+{
+    gchar *prefix;
+    GHashTableIter iter;
+    gpointer key;
+    gpointer value;
+    GList *to_remove = NULL;
+    GList *cursor;
+
+    if (conn == NULL || conn->seen_messages == NULL || peer_id == 0)
+        return;
+
+    prefix = g_strdup_printf("%" G_GINT64_FORMAT ":", peer_id);
+    g_hash_table_iter_init(&iter, conn->seen_messages);
+    while (g_hash_table_iter_next(&iter, &key, &value)) {
+        if (g_str_has_prefix((const gchar *)key, prefix))
+            to_remove = g_list_append(to_remove, key);
+    }
+
+    for (cursor = to_remove; cursor != NULL; cursor = cursor->next)
+        g_hash_table_remove(conn->seen_messages, cursor->data);
+
+    g_list_free(to_remove);
+    g_free(prefix);
 }
 
 void

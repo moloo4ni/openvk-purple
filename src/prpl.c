@@ -202,8 +202,34 @@ openvk_send_typing(PurpleConnection *gc, const char *name,
 static void
 openvk_convo_closed(PurpleConnection *gc, const char *who)
 {
-	(void)gc;
-	(void)who;
+	OpenVkConnection *conn;
+	PurpleAccount *account;
+	PurpleConversation *conv;
+	GHashTable *inserted;
+	gint64 peer_id;
+
+	if (gc == NULL)
+		return;
+	conn = gc->proto_data;
+	account = purple_connection_get_account(gc);
+	if (conn == NULL || account == NULL || who == NULL)
+		return;
+
+	conv = purple_find_conversation_with_account(PURPLE_CONV_TYPE_IM, who,
+	                                            account);
+	if (conv != NULL) {
+		inserted = purple_conversation_get_data(conv,
+		                                       "openvk-history-inserted");
+		if (inserted != NULL) {
+			g_hash_table_destroy(inserted);
+			purple_conversation_set_data(conv, "openvk-history-inserted",
+			                            NULL);
+		}
+	}
+
+	peer_id = openvk_messages_peer_from_name(who);
+	if (peer_id != 0)
+		openvk_messages_reset_peer(conn, peer_id);
 }
 
 static const char *
