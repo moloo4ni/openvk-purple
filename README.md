@@ -9,13 +9,14 @@ libpurple, GLib, and a small vendored JSON parser.
 
 ## Status
 
-This repository is at **M1**: HTTP/API layer and authentication.
+This repository is at **M2**: conversations, buddy list, presence, avatars, and
+the room list.
 
 What works now:
 
 - the plugin builds and loads in Pidgin 2;
 - the OpenVK protocol and its options appear in the account list;
-- asynchronous HTTP POST requests use libpurple's own HTTP client;
+- asynchronous HTTP requests use libpurple's own HTTP client;
 - the API base URL is validated and normalized;
 - password login through `POST /token` works, including 2FA;
 - token login works and the token is checked with `users.get`;
@@ -23,28 +24,40 @@ What works now:
 - API, HTTP, TLS, timeout, and invalid-response errors are shown as readable
   Pidgin connection errors;
 - requests are cancelled when the account disconnects;
+- personal dialogs are loaded with `messages.getConversations` and appear as
+  buddies named `u<id>`;
+- communities appear as buddies named `club<id>` and are distinguished from
+  users by that name and their profile alias;
+- group chats appear as `#chat<id>` in the Pidgin buddy list and in the room
+  list with their title;
+- online and offline presence comes from user profiles and long-poll events 8
+  and 9;
+- profile avatars are downloaded asynchronously, limited to JPEG, PNG, and GIF
+  files up to 512 KiB, with at most three downloads at once;
+- long-poll updates use a separate HTTP request without the bearer token;
 - the 32-bit Windows DLL builds and has no libsoup, json-glib, libgcc, or UCRT
   dependency.
 
 What does **not** work yet:
 
-- personal dialogs and message history;
-- group chats and the room list;
-- sending and receiving messages;
-- typing notifications and presence;
-- avatars and link attachments.
+- opening a personal dialog, sending messages, and message history;
+- joining and opening a group chat;
+- receiving message bodies;
+- typing notifications;
+- unread counts and attachments;
+- per-chat occupant lists.
 
-The chat and IM callbacks are still placeholders. They show a clear "not
-implemented yet" notice instead of pretending that a message was sent.
+The IM and chat callbacks are still placeholders. They show a clear "not
+implemented yet" notice instead of pretending that a message was sent or a chat
+was joined.
 
-M1 has been exercised against the local mock server and against the real
-`https://api.openvk.org` error path. Password login with a real OpenVK account
-has also been confirmed in Pidgin 2.14.14 on Windows 7: the account reached the
-**Available** state and Pidgin reported no errors. The test account has no 2FA,
-so the real 2FA flow and real token-mode login remain unverified; both are
-covered by the mock server. The exact Windows DLL build, a debug-log leak check,
-and a final screenshot were not recorded for that run. See
-`docs/m1-test-checklist.md` for the remaining acceptance items.
+M1 was accepted with a real password login on Windows 7. M2 has been exercised
+against the local mock server on Linux: the buddy list showed online and offline
+users, a community, and a chat; long-poll events changed presence; avatars were
+downloaded; and the room list displayed the chat title. M2 has not yet been
+tested in the Windows 7 VM or against a real OpenVK instance. See
+`docs/m1-test-checklist.md` and `docs/m2-test-checklist.md` for the remaining
+acceptance items.
 
 ## Target
 
@@ -198,19 +211,34 @@ Run the unit tests with Meson:
 meson test -C build --print-errorlogs
 ```
 
-The mock OpenVK server is used for end-to-end login tests:
+The mock OpenVK server is used for end-to-end login and M2 tests:
 
 ```sh
-python3 tests/mock-server.py --port 18080
+python3 tests/mock-server.py --port 18080 --presence online
 ```
 
 Set the account's API base to `http://127.0.0.1:18080` and use the test
-credentials from `tests/README.md`. Add `--2fa` to the server command to test
-the two-factor prompt. The mock server never logs request bodies or the
-`Authorization` header value.
+credentials from `tests/README.md`. Add `--2fa` to test the two-factor prompt.
+Use `--presence offline` to check event 9, or `--presence none` to leave
+presence unchanged. The mock server never logs request bodies, the
+`Authorization` header value, or the long-poll key.
+
+After login, the mock buddy list contains:
+
+- `u7` (`Bob Online`) — starts offline and becomes online with
+  `--presence online`;
+- `u8` (`Carol Offline`);
+- `club456` (`Test community`);
+- the chat `#chat123` (`Test chat`).
+
+Pidgin hides offline buddies and communities when **Show Offline Buddies** is
+off. Enable `Buddies -> Show -> Offline Buddies` to see all of them. Open
+`Tools -> Room List`, click **Get List**, and the mock chat `#chat123` should
+appear with the title `Test chat`. Joining is still M3, so the join button only
+shows the "not implemented yet" notice and logs the parsed `chat_id`.
 
 The tests do not need a real OpenVK account. Real-account tests are described
-in `docs/m1-test-checklist.md`.
+in `docs/m1-test-checklist.md` and `docs/m2-test-checklist.md`.
 
 ## Security and privacy
 
@@ -220,6 +248,13 @@ in `docs/m1-test-checklist.md`.
   Server error text is truncated, stripped of control characters, and checked
   against the password and token before it is shown. Raw response bodies are
   never shown.
+- The bearer token is sent only to the OpenVK API host for API methods. Avatar
+  downloads and long-poll requests carry no `Authorization` header. The
+  long-poll key is part of the long-poll URL by the API design, and the plugin
+  strips the query string from its own debug log. However, libpurple's `util`
+  debug category logs the complete fetch URL, so a debug log may still contain
+  the long-poll key. Treat debug logs as sensitive and redact that key before
+  sharing them.
 - The plugin does not write credential files. The password or token exists only
   in Pidgin's account password field. Pidgin itself may save it in
   `accounts.xml` when **Remember password** is enabled. On Windows and on Linux
@@ -244,6 +279,13 @@ in `docs/m1-test-checklist.md`.
   current. A code can be used only once and the plugin allows three attempts.
 - **`OpenVK did not respond within 30 seconds`** — check the API base, the
   network, and the instance status.
+- **The buddy list is empty or shorter than expected** — Pidgin hides offline
+  buddies by default. Communities have no presence, so enable
+  `Buddies -> Show -> Offline Buddies` to see every loaded dialog and
+  community.
+- **The room list is empty** — open `Tools -> Room List` and click
+  **Get List**. The list is loaded from the conversations that were fetched
+  when the account connected.
 - **Pidgin does not list the plugin** — check that `openvk.so` is in
   `~/.purple/plugins/` (or `.dll` in `%APPDATA%\.purple\plugins\`), that the
   file matches the Pidgin architecture, and that Pidgin was restarted.
@@ -253,7 +295,8 @@ in `docs/m1-test-checklist.md`.
 ## Layout
 
 ```
-src/          plugin, protocol callbacks, HTTP, API, JSON, authentication
+src/          plugin, protocol callbacks, HTTP, API, JSON, authentication,
+              peers, conversations, long-poll
 data/         protocol icon
 scripts/      development install, Windows dependency fetch, Windows build
 docs/         build and testing notes

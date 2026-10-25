@@ -39,18 +39,37 @@ typedef void (*OpenVkHttpCallback)(OpenVkConnection *conn, const char *body,
                                    gpointer user_data);
 
 /*
- * Start a single POST form request.  Only one request may be active per
- * connection.  The request is stored in conn->request and can be cancelled
- * with openvk_http_request_cancel().
+ * Start an HTTP request.  Several requests may be active at the same time on
+ * one connection (for example, an API call, an avatar download, and the
+ * long-poll request).  Each request is owned by the connection and can be
+ * cancelled with openvk_http_request_cancel() or
+ * openvk_http_request_cancel_all().
+ *
+ * method is "GET" or "POST".  For GET, form_body is ignored.  accept must be
+ * a valid HTTP Accept value (for example, "application/json" or an image
+ * media range).
  *
  * Returns TRUE when the request was started or completed synchronously.  A
  * synchronous completion still delivers the callback before returning.
  */
+gboolean openvk_http_request(OpenVkConnection *conn, const char *method,
+                             const char *url, const char *form_body,
+                             const char *bearer_token, const char *accept,
+                             guint timeout_seconds,
+                             OpenVkHttpCallback callback, gpointer user_data,
+                             GError **error);
+
 gboolean openvk_http_post(OpenVkConnection *conn, const char *url,
                           const char *form_body, const char *bearer_token,
                           guint timeout_seconds, OpenVkHttpCallback callback,
                           gpointer user_data, GError **error);
 
+gboolean openvk_http_get(OpenVkConnection *conn, const char *url,
+                         const char *accept, guint timeout_seconds,
+                         OpenVkHttpCallback callback, gpointer user_data,
+                         GError **error);
+
 void openvk_http_request_cancel(OpenVkHttpRequest *request);
+void openvk_http_request_cancel_all(OpenVkConnection *conn);
 
 #endif /* OPENVK_HTTP_H */

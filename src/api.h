@@ -43,4 +43,22 @@ gboolean openvk_api_users_get(OpenVkConnection *conn,
                               OpenVkHttpCallback callback,
                               gpointer user_data, GError **error);
 
+/*
+ * Append a query/form value with percent-encoding.  The key is a literal and
+ * is not encoded.
+ */
+void openvk_api_append_encoded(GString *out, const gchar *value);
+gboolean openvk_api_append_pair(GString *out, const gchar *key,
+                                const gchar *value);
+
+/*
+ * Call a regular API method through POST with the bearer token.  query is an
+ * already encoded query string without the leading '?'.  The API version is
+ * added automatically.
+ */
+gboolean openvk_api_method_request(OpenVkConnection *conn,
+                                   const gchar *method, const gchar *query,
+                                   OpenVkHttpCallback callback,
+                                   gpointer user_data, GError **error);
+
 #endif /* OPENVK_API_H */

@@ -32,7 +32,7 @@ openvk_api_error_quark(void)
 	return g_quark_from_static_string("openvk-api-error");
 }
 
-static void
+void
 openvk_api_append_encoded(GString *out, const gchar *value)
 {
 	const guchar *cursor;
@@ -363,7 +363,7 @@ openvk_api_base_is_local(const gchar *base)
 	return local;
 }
 
-static gboolean
+gboolean
 openvk_api_append_pair(GString *form, const gchar *key, const gchar *value)
 {
 	if (form == NULL || key == NULL)
@@ -434,10 +434,10 @@ openvk_api_token_request(OpenVkConnection *conn, const gchar *username,
 }
 
 gboolean
-openvk_api_users_get(OpenVkConnection *conn, OpenVkHttpCallback callback,
-                     gpointer user_data, GError **error)
+openvk_api_method_request(OpenVkConnection *conn, const gchar *method,
+                          const gchar *query, OpenVkHttpCallback callback,
+                          gpointer user_data, GError **error)
 {
-	GString *query;
 	gchar *url;
 	gboolean result;
 
@@ -449,17 +449,10 @@ openvk_api_users_get(OpenVkConnection *conn, OpenVkHttpCallback callback,
 		return FALSE;
 	}
 
-	query = g_string_new(NULL);
-	g_string_append(query, "fields=");
-	openvk_api_append_encoded(query,
-	                          "photo_100,photo_200,screen_name,online");
-
-	url = openvk_api_method_url(conn, "users.get", query->str);
-	g_string_free(query, TRUE);
-
+	url = openvk_api_method_url(conn, method, query);
 	if (url == NULL) {
 		g_set_error(error, OPENVK_API_ERROR, 0,
-		            "Could not build the users.get request URL.");
+		            "Could not build the OpenVK API request URL.");
 		return FALSE;
 	}
 
@@ -468,5 +461,23 @@ openvk_api_users_get(OpenVkConnection *conn, OpenVkHttpCallback callback,
 	                          error);
 
 	g_free(url);
+	return result;
+}
+
+gboolean
+openvk_api_users_get(OpenVkConnection *conn, OpenVkHttpCallback callback,
+                     gpointer user_data, GError **error)
+{
+	GString *query;
+	gboolean result;
+
+	query = g_string_new(NULL);
+	openvk_api_append_pair(query, "fields",
+	                       "photo_100,photo_200,screen_name,online");
+
+	result = openvk_api_method_request(conn, "users.get", query->str,
+	                                   callback, user_data, error);
+
+	g_string_free(query, TRUE);
 	return result;
 }

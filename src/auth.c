@@ -21,7 +21,9 @@
 #include "auth.h"
 
 #include "api.h"
+#include "conversations.h"
 #include "json.h"
+#include "peers.h"
 
 #include <libpurple/debug.h>
 #include <libpurple/notify.h>
@@ -563,9 +565,9 @@ openvk_auth_profile_cb(OpenVkConnection *conn, const gchar *body, gsize len,
 	purple_connection_set_display_name(conn->gc, display_name);
 	g_free(display_name);
 
+	openvk_peer_cache_user(conn, profile);
+
 	conn->twofa_attempts = 0;
-	conn->auth_state = OPENVK_AUTH_STATE_CONNECTED;
-	purple_connection_set_state(conn->gc, PURPLE_CONNECTED);
 
 	purple_debug_info(OPENVK_DEBUG_CATEGORY,
 	                  "authenticated as user %" G_GINT64_FORMAT,
@@ -573,6 +575,8 @@ openvk_auth_profile_cb(OpenVkConnection *conn, const gchar *body, gsize len,
 
 	cJSON_Delete(root);
 	g_free(message);
+
+	openvk_conversations_start(conn);
 }
 
 static void

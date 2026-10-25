@@ -21,7 +21,10 @@
 #include "openvk.h"
 
 #include "auth.h"
+#include "conversations.h"
 #include "http.h"
+#include "longpoll.h"
+#include "peers.h"
 
 #include <libpurple/debug.h>
 #include <libpurple/request.h>
@@ -40,6 +43,8 @@ openvk_connection_new(PurpleConnection *gc)
 	conn->account = purple_connection_get_account(gc);
 	conn->closing = FALSE;
 	conn->auth_state = OPENVK_AUTH_STATE_NONE;
+	openvk_peers_init(conn);
+	openvk_conversations_init(conn);
 
 	gc->proto_data = conn;
 	return conn;
@@ -51,10 +56,11 @@ openvk_connection_free(OpenVkConnection *conn)
 	if (conn == NULL)
 		return;
 
-	if (conn->request != NULL) {
-		openvk_http_request_cancel(conn->request);
-		conn->request = NULL;
-	}
+	conn->closing = TRUE;
+	openvk_http_request_cancel_all(conn);
+	openvk_longpoll_stop(conn);
+	openvk_conversations_free(conn);
+	openvk_peers_free(conn);
 
 	if (conn->gc != NULL && conn->gc->proto_data == conn)
 		conn->gc->proto_data = NULL;
@@ -131,6 +137,12 @@ openvk_account_get_client_name(PurpleAccount *account)
 	                                        : OPENVK_DEFAULT_CLIENT_NAME;
 }
 
+gboolean
+openvk_account_get_download_avatars(PurpleAccount *account)
+{
+	return purple_account_get_bool(account, "download_avatars", TRUE);
+}
+
 void
 openvk_login(PurpleAccount *account)
 {
@@ -166,11 +178,6 @@ openvk_close(PurpleConnection *gc)
 		conn->closing = TRUE;
 
 		purple_request_close_with_handle(gc);
-
-		if (conn->request != NULL) {
-			openvk_http_request_cancel(conn->request);
-			conn->request = NULL;
-		}
 
 		openvk_connection_free(conn);
 	}

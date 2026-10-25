@@ -26,9 +26,11 @@
 #include <string.h>
 
 #define OPENVK_USER_AGENT "openvk-purple/" OPENVK_VERSION
+#define OPENVK_HTTP_MAX_URL 2048
 
 struct _OpenVkHttpRequest {
 	OpenVkConnection *conn;
+	GList *link;
 	PurpleUtilFetchUrlData *fetch;
 	guint timeout_id;
 	OpenVkHttpCallback callback;
@@ -45,6 +47,17 @@ GQuark
 openvk_http_error_quark(void)
 {
 	return g_quark_from_static_string("openvk-http-error");
+}
+
+static void
+openvk_http_request_unlink(OpenVkHttpRequest *request)
+{
+	if (request == NULL || request->conn == NULL || request->link == NULL)
+		return;
+
+	request->conn->requests =
+	    g_list_delete_link(request->conn->requests, request->link);
+	request->link = NULL;
 }
 
 static void
@@ -85,8 +98,12 @@ openvk_http_request_deliver(OpenVkHttpRequest *request, const gchar *body,
 		request->timeout_id = 0;
 	}
 
-	if (conn != NULL && conn->request == request)
-		conn->request = NULL;
+	/*
+	 * Remove the request from the connection before invoking the callback.
+	 * The callback may close the connection, which cancels every remaining
+	 * request; the current request must not be on that list.
+	 */
+	openvk_http_request_unlink(request);
 
 	callback(conn, body, body_len, error, user_data);
 	openvk_http_request_free(request);
@@ -120,6 +137,9 @@ openvk_http_fetch_cb(PurpleUtilFetchUrlData *url_data, gpointer user_data,
 
 	(void)url_data;
 
+	if (request->completed)
+		return;
+
 	/* libpurple frees url_data immediately after this callback returns. */
 	request->fetch = NULL;
 
@@ -127,7 +147,7 @@ openvk_http_fetch_cb(PurpleUtilFetchUrlData *url_data, gpointer user_data,
 		/*
 		 * Some libpurple failure paths call the callback before
 		 * purple_util_fetch_url_request() returns.  Keep the result
-		 * alive until openvk_http_post() has finished launching.
+		 * alive until openvk_http_request() has finished launching.
 		 */
 		request->pending_complete = TRUE;
 
@@ -140,10 +160,6 @@ openvk_http_fetch_cb(PurpleUtilFetchUrlData *url_data, gpointer user_data,
 		}
 
 		request->pending_error = g_strdup(error_message);
-
-		if (request->conn != NULL && request->conn->request == request)
-			request->conn->request = NULL;
-
 		return;
 	}
 
@@ -151,14 +167,17 @@ openvk_http_fetch_cb(PurpleUtilFetchUrlData *url_data, gpointer user_data,
 }
 
 static gboolean
-openvk_http_build_request(const gchar *url, const gchar *form_body,
-                          const gchar *bearer_token, gchar **out_request,
+openvk_http_build_request(const gchar *method, const gchar *url,
+                          const gchar *form_body, const gchar *bearer_token,
+                          const gchar *accept, gchar **out_request,
                           GError **error)
 {
 	gchar *host = NULL;
 	gchar *path = NULL;
 	GString *request;
 	gboolean https;
+	gboolean post;
+	const gchar *accept_value;
 	gint port = 0;
 	gsize body_len;
 
@@ -167,7 +186,17 @@ openvk_http_build_request(const gchar *url, const gchar *form_body,
 
 	*out_request = NULL;
 
-	if (strlen(url) > 512) {
+	if (method == NULL ||
+	    (g_ascii_strcasecmp(method, "GET") != 0 &&
+	     g_ascii_strcasecmp(method, "POST") != 0)) {
+		g_set_error(error, OPENVK_HTTP_ERROR, 0,
+		            "Unsupported HTTP method.");
+		return FALSE;
+	}
+
+	post = (g_ascii_strcasecmp(method, "POST") == 0);
+
+	if (strlen(url) > OPENVK_HTTP_MAX_URL) {
 		g_set_error(error, OPENVK_HTTP_ERROR, 0,
 		            "API URL is too long.");
 		return FALSE;
@@ -192,6 +221,14 @@ openvk_http_build_request(const gchar *url, const gchar *form_body,
 		return FALSE;
 	}
 
+	accept_value = (accept != NULL && *accept != '\0') ? accept : "*/*";
+	if (strpbrk(accept_value, "\r\n") != NULL ||
+	    strlen(accept_value) > 128) {
+		g_set_error(error, OPENVK_HTTP_ERROR, 0,
+		            "The HTTP Accept header is invalid.");
+		return FALSE;
+	}
+
 	if (!purple_url_parse(url, &host, &port, &path, NULL, NULL) ||
 	    host == NULL || *host == '\0' || port <= 0 || port > 65535) {
 		g_set_error(error, OPENVK_HTTP_ERROR, 0,
@@ -201,10 +238,11 @@ openvk_http_build_request(const gchar *url, const gchar *form_body,
 		return FALSE;
 	}
 
-	body_len = (form_body != NULL) ? strlen(form_body) : 0;
+	body_len = (post && form_body != NULL) ? strlen(form_body) : 0;
 
 	request = g_string_new(NULL);
-	g_string_append_printf(request, "POST /%s HTTP/1.1\r\n",
+	g_string_append_printf(request, "%s /%s HTTP/1.1\r\n",
+	                       post ? "POST" : "GET",
 	                       (path != NULL && *path != '\0') ? path : "");
 
 	if ((https && port == 443) || (!https && port == 80))
@@ -213,17 +251,21 @@ openvk_http_build_request(const gchar *url, const gchar *form_body,
 		g_string_append_printf(request, "Host: %s:%d\r\n", host, port);
 
 	g_string_append_printf(request, "User-Agent: %s\r\n", OPENVK_USER_AGENT);
-	g_string_append(request, "Accept: application/json\r\n");
+	g_string_append_printf(request, "Accept: %s\r\n", accept_value);
 	g_string_append(request, "Accept-Encoding: identity\r\n");
 
 	if (bearer_token != NULL && *bearer_token != '\0')
 		g_string_append_printf(request, "Authorization: Bearer %s\r\n",
 		                       bearer_token);
 
-	g_string_append(request,
-	                "Content-Type: application/x-www-form-urlencoded\r\n");
-	g_string_append_printf(request, "Content-Length: %" G_GSIZE_FORMAT "\r\n",
-	                       body_len);
+	if (post) {
+		g_string_append(
+		    request, "Content-Type: application/x-www-form-urlencoded\r\n");
+		g_string_append_printf(request,
+		                       "Content-Length: %" G_GSIZE_FORMAT "\r\n",
+		                       body_len);
+	}
+
 	g_string_append(request, "Connection: close\r\n\r\n");
 
 	if (body_len > 0)
@@ -237,10 +279,11 @@ openvk_http_build_request(const gchar *url, const gchar *form_body,
 }
 
 gboolean
-openvk_http_post(OpenVkConnection *conn, const gchar *url,
-                 const gchar *form_body, const gchar *bearer_token,
-                 guint timeout_seconds, OpenVkHttpCallback callback,
-                 gpointer user_data, GError **error)
+openvk_http_request(OpenVkConnection *conn, const gchar *method,
+                    const gchar *url, const gchar *form_body,
+                    const gchar *bearer_token, const gchar *accept,
+                    guint timeout_seconds, OpenVkHttpCallback callback,
+                    gpointer user_data, GError **error)
 {
 	OpenVkHttpRequest *request;
 	PurpleUtilFetchUrlData *fetch;
@@ -257,14 +300,8 @@ openvk_http_post(OpenVkConnection *conn, const gchar *url,
 		return FALSE;
 	}
 
-	if (conn->request != NULL) {
-		g_set_error(error, OPENVK_HTTP_ERROR, 0,
-		            "Another OpenVK request is already active.");
-		return FALSE;
-	}
-
-	if (!openvk_http_build_request(url, form_body, bearer_token, &request_text,
-	                               error))
+	if (!openvk_http_build_request(method, url, form_body, bearer_token,
+	                               accept, &request_text, error))
 		return FALSE;
 
 	log_url = g_strdup(url);
@@ -272,7 +309,10 @@ openvk_http_post(OpenVkConnection *conn, const gchar *url,
 		gchar *query = strchr(log_url, '?');
 		if (query != NULL)
 			*query = '\0';
-		purple_debug_info(OPENVK_DEBUG_CATEGORY, "http: POST %s", log_url);
+		purple_debug_info(OPENVK_DEBUG_CATEGORY, "http: %s %s",
+		                  g_ascii_strcasecmp(method, "POST") == 0 ? "POST"
+		                                                         : "GET",
+		                  log_url);
 		g_free(log_url);
 	}
 
@@ -281,7 +321,8 @@ openvk_http_post(OpenVkConnection *conn, const gchar *url,
 	request->callback = callback;
 	request->user_data = user_data;
 	request->launching = TRUE;
-	conn->request = request;
+	conn->requests = g_list_prepend(conn->requests, request);
+	request->link = conn->requests;
 
 	fetch = purple_util_fetch_url_request(
 	    url, TRUE, OPENVK_USER_AGENT, TRUE, request_text, FALSE,
@@ -306,8 +347,7 @@ openvk_http_post(OpenVkConnection *conn, const gchar *url,
 	}
 
 	if (fetch == NULL) {
-		if (conn->request == request)
-			conn->request = NULL;
+		openvk_http_request_unlink(request);
 		openvk_http_request_free(request);
 		g_set_error(error, OPENVK_HTTP_ERROR, 0,
 		            "Could not start the HTTP request.");
@@ -331,6 +371,26 @@ openvk_http_post(OpenVkConnection *conn, const gchar *url,
 	return TRUE;
 }
 
+gboolean
+openvk_http_post(OpenVkConnection *conn, const gchar *url,
+                 const gchar *form_body, const gchar *bearer_token,
+                 guint timeout_seconds, OpenVkHttpCallback callback,
+                 gpointer user_data, GError **error)
+{
+	return openvk_http_request(conn, "POST", url, form_body, bearer_token,
+	                           "application/json", timeout_seconds, callback,
+	                           user_data, error);
+}
+
+gboolean
+openvk_http_get(OpenVkConnection *conn, const gchar *url, const gchar *accept,
+                guint timeout_seconds, OpenVkHttpCallback callback,
+                gpointer user_data, GError **error)
+{
+	return openvk_http_request(conn, "GET", url, NULL, NULL, accept,
+	                           timeout_seconds, callback, user_data, error);
+}
+
 void
 openvk_http_request_cancel(OpenVkHttpRequest *request)
 {
@@ -338,6 +398,7 @@ openvk_http_request_cancel(OpenVkHttpRequest *request)
 		return;
 
 	request->completed = TRUE;
+	openvk_http_request_unlink(request);
 
 	if (request->timeout_id != 0) {
 		g_source_remove(request->timeout_id);
@@ -349,8 +410,15 @@ openvk_http_request_cancel(OpenVkHttpRequest *request)
 		request->fetch = NULL;
 	}
 
-	if (request->conn != NULL && request->conn->request == request)
-		request->conn->request = NULL;
-
 	openvk_http_request_free(request);
+}
+
+void
+openvk_http_request_cancel_all(OpenVkConnection *conn)
+{
+	if (conn == NULL)
+		return;
+
+	while (conn->requests != NULL)
+		openvk_http_request_cancel(conn->requests->data);
 }

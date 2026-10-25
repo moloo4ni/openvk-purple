@@ -5,25 +5,56 @@ It deliberately never logs request bodies or Authorization header values.
 """
 
 import argparse
+import base64
 import json
 import os
-import sys
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TOKEN = "test-access-token-42"
+LONGPOLL_KEY = "lp-key-42"
 USER_ID = 42
+CHAT_ID = 123
+COMMUNITY_ID = 456
 
-PROFILE = {
-    "id": USER_ID,
-    "first_name": "Alice",
-    "last_name": "Tester",
-    "screen_name": "alice",
-    "photo_100": "https://example.invalid/photo_100.jpg",
-    "photo_200": "https://example.invalid/photo_200.jpg",
-    "online": 1,
-}
+TEST_AVATAR_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQEAIAAADAAbR1AAAAIGNIUk0AAHomAAC"
+    "AhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAAGYktHRP///////wlY99wA"
+    "AAAHdElNRQfqChkJHTNTx6R1AAAAJXRFWHRkYXRlOmNyZWF0ZQAyMDI2LTEwLTI1"
+    "VDA5OjI5OjUxKzAwOjAweBTX1gAAACV0RVh0ZGF0ZTptb2RpZnkAMjAyNi0xMC0y"
+    "NVQwOToyOTo1MSswMDowMAlJb2oAAAAodEVYdGRhdGU6dGltZXN0YW1wADIwMjYt"
+    "MTAtMjVUMDk6Mjk6NTErMDA6MDBeXE61AAABDElEQVQ4y2PU02tru3ePgWaAiXZG"
+    "jygLrEqVbnBZLwyITZGquLi+MlVRZqFOrL9UsVWs0ikuc/x6GfFHcoWZ20zh35Gz"
+    "jR/wqeFSs7zhrP6nex3rd0W8ZSTBBxDX4TcaAiIbjC/yKVmlKJ3jsiDBgvRz1q0C"
+    "NsSHdfpl6w5s6nFaYFAkw8O+jHgLDGbJKLOvJcGCC5OefPsZRbwFF3KfPPwZSoIF"
+    "Mw2PVn84SrwFM7WPln84TIIFxxbcM/l2YnnSWblPt/Abvbz8rNanu8em39P/dpwE"
+    "CyCg4+yuzLesmfNWRr+UvFD65OnPMIbrDC8Yfl2IeHL1Z2Bm98qAl2IdO3bFvsVp"
+    "DuNoYUcIAADqLWf3GSidewAAAABJRU5ErkJggg=="
+)
+
+
+def user_profile(user_id, first_name, last_name, screen_name, online, base_url):
+    return {
+        "id": user_id,
+        "first_name": first_name,
+        "last_name": last_name,
+        "screen_name": screen_name,
+        "photo_100": f"{base_url}/avatar/{user_id}.png?v=2",
+        "photo_200": f"{base_url}/avatar/{user_id}.png?v=2",
+        "online": online,
+    }
+
+
+def community_profile(base_url):
+    return {
+        "id": COMMUNITY_ID,
+        "name": "Test community",
+        "screen_name": "test_community",
+        "photo_100": f"{base_url}/avatar/{COMMUNITY_ID}.png?v=2",
+        "photo_200": f"{base_url}/avatar/{COMMUNITY_ID}.png?v=2",
+        "is_member": 1,
+    }
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -52,6 +83,17 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, status, payload):
         self._send(status, json.dumps(payload), "application/json; charset=utf-8")
 
+    def do_GET(self):
+        parsed = urllib.parse.urlsplit(self.path)
+        self._log("GET", "")
+
+        if parsed.path == "/nim":
+            self._longpoll(urllib.parse.parse_qs(parsed.query))
+        elif parsed.path.startswith("/avatar/"):
+            self._avatar(parsed.path)
+        else:
+            self._send(404, "not found", "text/plain")
+
     def do_POST(self):
         length = int(self.headers.get("Content-Length", "0") or "0")
         raw = self.rfile.read(length)
@@ -62,15 +104,193 @@ class Handler(BaseHTTPRequestHandler):
 
         auth = self.headers.get("Authorization", "")
         bearer = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        parsed = urllib.parse.urlsplit(self.path)
+        query = urllib.parse.parse_qs(parsed.query)
         keys = ",".join(sorted(form.keys()))
         self._log("POST", f"form_keys={keys} bearer={'yes' if bearer else 'no'}")
 
-        if self.path.split("?", 1)[0] == "/token":
+        if parsed.path == "/token":
             self._token(form)
-        elif self.path.split("?", 1)[0] == "/method/users.get":
+        elif parsed.path == "/method/users.get":
             self._users_get(bearer)
+        elif parsed.path == "/method/messages.getConversations":
+            self._conversations(bearer, query)
+        elif parsed.path == "/method/messages.getLongPollServer":
+            self._longpoll_server(bearer)
         else:
             self._json(404, {"error": {"error_code": 3, "error_msg": "Unknown method passed."}})
+
+    def _profile(self):
+        return user_profile(
+            USER_ID, "Alice", "Tester", "alice", 1, self.server.base_url
+        )
+
+    def _avatar(self, path):
+        try:
+            user_id = int(path.rsplit("/", 1)[-1].split(".", 1)[0])
+        except ValueError:
+            self._send(404, "not found", "text/plain")
+            return
+
+        if user_id not in (USER_ID, 7, 8, COMMUNITY_ID):
+            self._send(404, "not found", "text/plain")
+            return
+
+        self._send(200, TEST_AVATAR_PNG, "image/png")
+
+    def _conversations(self, bearer, query):
+        if bearer != TOKEN:
+            self._json(
+                401,
+                {
+                    "error": {
+                        "error_code": 5,
+                        "error_msg": "User authorization failed: invalid access_token.",
+                    }
+                },
+            )
+            return
+
+        try:
+            offset = int(query.get("offset", ["0"])[0])
+        except ValueError:
+            offset = 0
+
+        user_online = 0 if self.server.presence == "online" else 1
+        profiles = [
+            self._profile(),
+            user_profile(7, "Bob", "Online", "bob_online", user_online,
+                         self.server.base_url),
+            user_profile(8, "Carol", "Offline", "carol_offline", 0,
+                         self.server.base_url),
+        ]
+        groups = [community_profile(self.server.base_url)]
+        items = [
+            {
+                "conversation": {
+                    "peer": {"id": 7, "type": "user"},
+                    "last_message_id": 1001,
+                    "unread_count": 1,
+                },
+                "last_message": {
+                    "id": 1001,
+                    "date": 1700000000,
+                    "out": 0,
+                    "read_state": 0,
+                    "body": "Hello from Bob",
+                },
+            },
+            {
+                "conversation": {
+                    "peer": {"id": -COMMUNITY_ID, "type": "group"},
+                    "last_message_id": 1002,
+                },
+                "last_message": {
+                    "id": 1002,
+                    "date": 1700000001,
+                    "out": 0,
+                    "read_state": 0,
+                    "body": "Community post",
+                },
+            },
+            {
+                "conversation": {
+                    "peer": {"id": 2000000000 + CHAT_ID, "type": "chat"},
+                    "chat_settings": {
+                        "title": "Test chat",
+                        "members_count": 2,
+                    },
+                    "last_message_id": 1003,
+                },
+                "last_message": {
+                    "id": 1003,
+                    "date": 1700000002,
+                    "out": 0,
+                    "read_state": 0,
+                    "body": "Hello from the chat",
+                },
+            },
+            {
+                "conversation": {
+                    "peer": {"id": 8, "type": "user"},
+                    "last_message_id": 1004,
+                },
+                "last_message": {
+                    "id": 1004,
+                    "date": 1700000003,
+                    "out": 0,
+                    "read_state": 0,
+                    "body": "Hello from Carol",
+                },
+            },
+        ]
+
+        if offset >= len(items):
+            page = []
+        else:
+            page = items[offset:]
+
+        self._json(
+            200,
+            {
+                "response": {
+                    "count": len(items),
+                    "items": page,
+                    "profiles": profiles,
+                    "groups": groups,
+                }
+            },
+        )
+
+    def _longpoll_server(self, bearer):
+        if bearer != TOKEN:
+            self._json(
+                401,
+                {
+                    "error": {
+                        "error_code": 5,
+                        "error_msg": "User authorization failed: invalid access_token.",
+                    }
+                },
+            )
+            return
+
+        self._json(
+            200,
+            {
+                "response": {
+                    "server": f"{self.server.base_url}/nim",
+                    "key": LONGPOLL_KEY,
+                    "ts": 1000,
+                    "pts": 2000,
+                }
+            },
+        )
+
+    def _longpoll(self, query):
+        if query.get("key", [""])[0] != LONGPOLL_KEY:
+            self._json(200, {"failed": 2})
+            return
+
+        try:
+            ts = int(query.get("ts", ["0"])[0])
+        except ValueError:
+            ts = 0
+
+        updates = []
+        if self.server.longpoll_count == 0:
+            if self.server.presence == "online":
+                updates.append([8, 7, 0])
+            elif self.server.presence == "offline":
+                updates.append([9, 7, 0, int(time.time())])
+        self.server.longpoll_count += 1
+
+        if not updates:
+            # Real long-poll servers hold the request open; do the same so
+            # the client does not spin through empty responses.
+            time.sleep(2)
+
+        self._json(200, {"ts": ts + 1, "updates": updates})
 
     def _token(self, form):
         username = form.get("username", [""])[0]
@@ -140,7 +360,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _users_get(self, bearer):
         if bearer == TOKEN:
-            self._json(200, {"response": [PROFILE]})
+            self._json(200, {"response": [self._profile()]})
             return
 
         if bearer == "token-html":
@@ -181,6 +401,8 @@ def main():
     parser.add_argument("--log", default=os.environ.get("MOCK_LOG", "/tmp/openvk-mock.log"))
     parser.add_argument("--2fa", action="store_true", dest="require_2fa",
                         default=os.environ.get("MOCK_2FA") == "1")
+    parser.add_argument("--presence", choices=("online", "offline", "none"),
+                        default=os.environ.get("MOCK_PRESENCE", "online"))
     args = parser.parse_args()
 
     open(args.log, "a", encoding="utf-8").close()
@@ -188,6 +410,10 @@ def main():
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.log_path = args.log
     server.require_2fa = args.require_2fa
+    server.presence = args.presence
+    server.longpoll_count = 0
+    browser_host = "127.0.0.1" if args.host == "0.0.0.0" else args.host
+    server.base_url = f"http://{browser_host}:{args.port}"
     print(f"mock OpenVK API on http://{args.host}:{args.port}", flush=True)
     try:
         server.serve_forever()

@@ -22,10 +22,13 @@
 
 #include "api.h"
 
+static gchar *last_url;
+static gchar *last_form;
+static gchar *last_bearer;
+
 /*
  * These stubs let the test link against api.c without pulling in libpurple
- * account handling or a running request.  The tests below only call the URL
- * and version helpers.
+ * account handling or a running request.
  */
 const char *
 openvk_account_get_client_name(PurpleAccount *account)
@@ -41,15 +44,19 @@ openvk_http_post(OpenVkConnection *conn, const char *url,
                  gpointer user_data, GError **error)
 {
 	(void)conn;
-	(void)url;
-	(void)form_body;
-	(void)bearer_token;
 	(void)timeout_seconds;
 	(void)callback;
 	(void)user_data;
+	(void)error;
 
-	g_set_error(error, OPENVK_API_ERROR, 0, "not used by this test");
-	return FALSE;
+	g_free(last_url);
+	g_free(last_form);
+	g_free(last_bearer);
+	last_url = g_strdup(url);
+	last_form = g_strdup(form_body);
+	last_bearer = g_strdup(bearer_token);
+
+	return TRUE;
 }
 
 static void
@@ -133,6 +140,40 @@ test_api_version(void)
 }
 
 static void
+test_method_request(void)
+{
+	OpenVkConnection conn = {0};
+	GString *query;
+	GError *error = NULL;
+
+	conn.api_base = (gchar *)"https://api.openvk.org";
+	conn.api_version = (gchar *)"5.131";
+	conn.token = (gchar *)"test-token";
+
+	query = g_string_new(NULL);
+	openvk_api_append_pair(query, "offset", "0");
+	openvk_api_append_pair(query, "fields", "photo_100,online");
+
+	g_assert(openvk_api_method_request(
+	    &conn, "messages.getConversations", query->str, NULL, NULL, &error));
+	g_assert(error == NULL);
+	g_assert_cmpstr(last_url, ==,
+	                "https://api.openvk.org/method/messages.getConversations"
+	                "?v=5.131&offset=0&fields=photo_100%2Conline");
+	g_assert_cmpstr(last_form, ==, "");
+	g_assert_cmpstr(last_bearer, ==, "test-token");
+
+	g_string_free(query, TRUE);
+
+	g_free(last_url);
+	g_free(last_form);
+	g_free(last_bearer);
+	last_url = NULL;
+	last_form = NULL;
+	last_bearer = NULL;
+}
+
+static void
 test_local_base(void)
 {
 	g_assert(openvk_api_base_is_local("http://127.0.0.1:8080"));
@@ -159,6 +200,7 @@ main(int argc, char **argv)
 	g_test_add_func("/api/base-validation", test_base_validation);
 	g_test_add_func("/api/version", test_api_version);
 	g_test_add_func("/api/local-base", test_local_base);
+	g_test_add_func("/api/method-request", test_method_request);
 
 	return g_test_run();
 }

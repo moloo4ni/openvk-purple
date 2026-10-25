@@ -7,9 +7,11 @@ libpurple's built-in HTTP client and a vendored copy of cJSON instead.
 
 The Windows build is cross-compiled from Linux with MinGW-w64.
 
-M1 adds the HTTP/API layer and authentication. After installing the DLL you can
-add an OpenVK account, log in with a password or token, and complete a 2FA
-prompt. Messaging and chats are still placeholders in M1.
+M2 adds conversation discovery on top of M1 authentication. After installing
+the DLL you can add an OpenVK account, log in with a password or token,
+complete a 2FA prompt, and load dialogs, communities, chats, avatars, presence,
+and the room list. Sending and receiving message bodies and opening chats are
+still M3 placeholders.
 
 ## Why `_USE_32BIT_TIME_T` is required
 
@@ -70,6 +72,8 @@ script fails if libsoup, json-glib, libgcc, UCRT, or `api-ms-win-crt-*` appears.
    the debug log contains the `openvk` lines.
 6. Add an account with `https://api.openvk.org` and test password login,
    token login, and password + 2FA. See `docs/m1-test-checklist.md`.
+7. Test the M2 buddy list, avatars, presence, and room list with a real account
+   or the mock server. See `docs/m2-test-checklist.md`.
 
 ### Protocol icon
 

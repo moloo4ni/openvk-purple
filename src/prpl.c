@@ -21,11 +21,17 @@
 #include "prpl.h"
 #include "openvk.h"
 
+#include "conversations.h"
+#include "peers.h"
+
 #include <libpurple/accountopt.h>
 #include <libpurple/debug.h>
 #include <libpurple/notify.h>
+#include <libpurple/roomlist.h>
 #include <libpurple/status.h>
 #include <libpurple/version.h>
+
+#include <string.h>
 
 static const char *
 openvk_list_icon(PurpleAccount *account, PurpleBuddy *buddy)
@@ -88,17 +94,26 @@ static GHashTable *
 openvk_chat_info_defaults(PurpleConnection *gc, const char *chat_name)
 {
 	GHashTable *defaults;
+	const char *value;
+	gchar *end = NULL;
+	gint64 chat_id;
 
 	(void)gc;
 
 	defaults = g_hash_table_new_full(g_str_hash, g_str_equal, NULL, g_free);
 
 	if (chat_name != NULL && *chat_name != '\0') {
-		const char *value = chat_name;
+		value = chat_name;
 
 		if (g_str_has_prefix(value, "#chat"))
 			value += 5;
-		g_hash_table_insert(defaults, "chat_id", g_strdup(value));
+
+		chat_id = g_ascii_strtoll(value, &end, 10);
+		if (end != value && end != NULL && *end == '\0' && chat_id > 0) {
+			gchar *id_string = g_strdup_printf("%" G_GINT64_FORMAT,
+			                                   chat_id);
+			g_hash_table_insert(defaults, "chat_id", id_string);
+		}
 	}
 
 	return defaults;
@@ -124,6 +139,11 @@ static char *
 openvk_get_chat_name(GHashTable *components)
 {
 	const char *chat_id;
+	const char *title;
+
+	title = g_hash_table_lookup(components, "title");
+	if (title != NULL && *title != '\0')
+		return g_strdup(title);
 
 	chat_id = g_hash_table_lookup(components, "chat_id");
 	if (chat_id == NULL || *chat_id == '\0')
@@ -185,16 +205,45 @@ openvk_convo_closed(PurpleConnection *gc, const char *who)
 static const char *
 openvk_normalize(const PurpleAccount *account, const char *who)
 {
+	static gchar *normalized = NULL;
+
 	(void)account;
-	return (who != NULL && *who != '\0') ? who : NULL;
+
+	g_free(normalized);
+	normalized = NULL;
+
+	if (who == NULL || *who == '\0')
+		return NULL;
+
+	normalized = g_strdup(who);
+	g_strstrip(normalized);
+	g_ascii_strdown(normalized, -1);
+
+	if (*normalized == '\0') {
+		g_free(normalized);
+		normalized = NULL;
+	}
+
+	return normalized;
 }
 
 static char *
 openvk_get_cb_alias(PurpleConnection *gc, int id, const char *who)
 {
-	(void)gc;
+	OpenVkConnection *conn;
+	OpenVkPeer *peer;
+
 	(void)id;
-	return g_strdup(who != NULL ? who : "");
+
+	if (who == NULL || *who == '\0')
+		return g_strdup("");
+
+	conn = (gc != NULL) ? gc->proto_data : NULL;
+	peer = openvk_peer_lookup(conn, who);
+	if (peer != NULL)
+		return g_strdup(openvk_peer_get_alias(peer));
+
+	return g_strdup(who);
 }
 
 static void
@@ -203,6 +252,85 @@ openvk_set_chat_topic(PurpleConnection *gc, int id, const char *topic)
 	(void)gc;
 	(void)id;
 	(void)topic;
+}
+
+static PurpleRoomlist *
+openvk_roomlist_get_list(PurpleConnection *gc)
+{
+	OpenVkConnection *conn;
+	PurpleRoomlist *list;
+	GList *fields = NULL;
+	GHashTableIter iter;
+	gpointer key;
+	gpointer value;
+
+	if (gc == NULL)
+		return NULL;
+
+	conn = gc->proto_data;
+	list = purple_roomlist_new(purple_connection_get_account(gc));
+	if (list == NULL)
+		return NULL;
+
+	fields = g_list_append(
+	    fields, purple_roomlist_field_new(PURPLE_ROOMLIST_FIELD_STRING,
+	                                      "Chat ID", "chat_id", TRUE));
+	fields = g_list_append(
+	    fields, purple_roomlist_field_new(PURPLE_ROOMLIST_FIELD_STRING,
+	                                      "Title", "title", FALSE));
+	purple_roomlist_set_fields(list, fields);
+
+	if (conn == NULL || conn->chats == NULL) {
+		purple_roomlist_set_in_progress(list, FALSE);
+		return list;
+	}
+
+	g_hash_table_iter_init(&iter, conn->chats);
+	while (g_hash_table_iter_next(&iter, &key, &value)) {
+		const gchar *chat_id = key;
+		const gchar *title = value;
+		gchar *name;
+		PurpleRoomlistRoom *room;
+
+		if (chat_id == NULL || *chat_id == '\0')
+			continue;
+
+		name = g_strdup_printf("#chat%s", chat_id);
+		room = purple_roomlist_room_new(PURPLE_ROOMLIST_ROOMTYPE_ROOM, name,
+		                                NULL);
+		purple_roomlist_room_add_field(list, room, chat_id);
+		purple_roomlist_room_add_field(list, room,
+		                               (title != NULL) ? title : name);
+		purple_roomlist_room_add(list, room);
+		g_free(name);
+	}
+
+	purple_roomlist_set_in_progress(list, FALSE);
+	return list;
+}
+
+static void
+openvk_roomlist_cancel(PurpleRoomlist *list)
+{
+	if (list != NULL)
+		purple_roomlist_set_in_progress(list, FALSE);
+}
+
+static void
+openvk_roomlist_expand_category(PurpleRoomlist *list,
+                                PurpleRoomlistRoom *category)
+{
+	(void)list;
+	(void)category;
+}
+
+static char *
+openvk_roomlist_room_serialize(PurpleRoomlistRoom *room)
+{
+	const gchar *name;
+
+	name = purple_roomlist_room_get_name(room);
+	return g_strdup(name != NULL ? name : "");
 }
 
 PurplePluginProtocolInfo openvk_prpl_info = {
@@ -266,16 +394,16 @@ PurplePluginProtocolInfo openvk_prpl_info = {
 	.get_cb_real_name = NULL,
 	.set_chat_topic = openvk_set_chat_topic,
 	.find_blist_chat = NULL,
-	.roomlist_get_list = NULL,
-	.roomlist_cancel = NULL,
-	.roomlist_expand_category = NULL,
+	.roomlist_get_list = openvk_roomlist_get_list,
+	.roomlist_cancel = openvk_roomlist_cancel,
+	.roomlist_expand_category = openvk_roomlist_expand_category,
 	.can_receive_file = NULL,
 	.send_file = NULL,
 	.new_xfer = NULL,
 	.offline_message = NULL,
 	.whiteboard_prpl_ops = NULL,
 	.send_raw = NULL,
-	.roomlist_room_serialize = NULL,
+	.roomlist_room_serialize = openvk_roomlist_room_serialize,
 	.unregister_user = NULL,
 	.send_attention = NULL,
 	.get_attention_types = NULL,

@@ -16,6 +16,9 @@
 
 typedef struct _OpenVkConnection OpenVkConnection;
 typedef struct _OpenVkHttpRequest OpenVkHttpRequest;
+typedef struct _OpenVkPeer OpenVkPeer;
+typedef struct _OpenVkLongpoll OpenVkLongpoll;
+typedef struct _OpenVkConversationsLoad OpenVkConversationsLoad;
 
 typedef enum {
 	OPENVK_AUTH_STATE_NONE = 0,
@@ -35,7 +38,14 @@ struct _OpenVkConnection {
 	gint64 user_id;
 	OpenVkAuthState auth_state;
 	guint twofa_attempts;
-	OpenVkHttpRequest *request;
+	GList *requests;
+	GHashTable *peers;
+	GHashTable *chats;
+	GQueue *avatar_queue;
+	guint avatar_active;
+	gboolean conversations_loading;
+	OpenVkConversationsLoad *conversations;
+	OpenVkLongpoll *longpoll;
 };
 
 OpenVkConnection *openvk_connection_new(PurpleConnection *gc);
@@ -48,6 +58,7 @@ const char *openvk_account_get_api_base(PurpleAccount *account);
 const char *openvk_account_get_auth_mode(PurpleAccount *account);
 const char *openvk_account_get_api_version(PurpleAccount *account);
 const char *openvk_account_get_client_name(PurpleAccount *account);
+gboolean openvk_account_get_download_avatars(PurpleAccount *account);
 
 void openvk_login(PurpleAccount *account);
 void openvk_close(PurpleConnection *gc);
