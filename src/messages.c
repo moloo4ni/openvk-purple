@@ -438,7 +438,7 @@ openvk_messages_send_im(OpenVkConnection *conn, const gchar *who,
         return -1;
     }
 
-    return 0;
+    return 1;
 }
 
 void
@@ -766,6 +766,16 @@ openvk_messages_history_cb(OpenVkConnection *conn, const gchar *body, gsize len,
             if (who != canonical)
                 g_free(canonical);
             flags = PURPLE_MESSAGE_RECV;
+        }
+
+        /* Pidgin renders PURPLE_MESSAGE_NO_LOG history lines in gray and
+           omits the sender name.  Prefix the sender so the conversation
+           history remains readable while still avoiding duplicate logs. */
+        {
+            gchar *with_sender = g_strdup_printf("<b>%s:</b> %s", who,
+                                                formatted);
+            g_free(formatted);
+            formatted = with_sender;
         }
 
         if (im != NULL)
