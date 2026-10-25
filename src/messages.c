@@ -743,7 +743,15 @@ openvk_messages_history_cb(OpenVkConnection *conn, const gchar *body, gsize len,
 
         formatted = openvk_format_message(message->text, message->attachments);
         if (message->out) {
-            who = g_strdup(username != NULL ? username : "me");
+            const gchar *account_alias = purple_account_get_alias(conn->account);
+            const gchar *display_name = purple_connection_get_display_name(conn->gc);
+
+            if (account_alias != NULL && *account_alias != '\0')
+                who = g_strdup(account_alias);
+            else if (display_name != NULL && *display_name != '\0')
+                who = g_strdup(display_name);
+            else
+                who = g_strdup(username != NULL ? username : "me");
             flags = PURPLE_MESSAGE_SEND;
         } else {
             gint64 sender_id = message->from_id;
