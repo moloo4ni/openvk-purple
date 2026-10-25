@@ -746,14 +746,20 @@ openvk_messages_history_cb(OpenVkConnection *conn, const gchar *body, gsize len,
             who = g_strdup(username != NULL ? username : "me");
             flags = PURPLE_MESSAGE_SEND;
         } else {
-            gchar *canonical = openvk_messages_sender_name(conn, message->from_id,
-                                                          conn->user_id);
-            OpenVkPeer *peer = openvk_peer_lookup(conn, canonical);
-            const gchar *alias = (peer != NULL) ? openvk_peer_get_alias(peer)
-                                                 : NULL;
+            gint64 sender_id = message->from_id;
+            gchar *canonical;
+            OpenVkPeer *peer;
+            const gchar *alias;
 
-            if (alias != NULL && *alias != '\0' &&
-                g_strcmp0(alias, canonical) != 0)
+            if (sender_id == 0)
+                sender_id = message->peer_id;
+
+            canonical = openvk_messages_sender_name(conn, sender_id,
+                                                   conn->user_id);
+            peer = openvk_peer_lookup(conn, canonical);
+            alias = (peer != NULL) ? openvk_peer_get_alias(peer) : NULL;
+
+            if (alias != NULL && *alias != '\0')
                 who = g_strdup(alias);
             else
                 who = canonical;
@@ -815,7 +821,7 @@ openvk_messages_load_history(OpenVkConnection *conn, PurpleConversation *conv)
     request->peer_name = peer_name;
     request->peer_id = peer_id;
 
-    if (!openvk_api_messages_get_history(conn, peer_id, count, 0, 1, TRUE,
+    if (!openvk_api_messages_get_history(conn, peer_id, count, 0, 0, TRUE,
                                          "photo_100,photo_200,online,"
                                          "screen_name",
                                          openvk_messages_history_cb, request,
