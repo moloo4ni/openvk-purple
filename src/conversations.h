@@ -21,6 +21,7 @@
 #ifndef OPENVK_CONVERSATIONS_H
 #define OPENVK_CONVERSATIONS_H
 
+#include "json.h"
 #include "openvk.h"
 
 void openvk_conversations_init(OpenVkConnection *conn);
@@ -30,5 +31,8 @@ gboolean openvk_conversations_start(OpenVkConnection *conn);
 GHashTable *openvk_chats_get(OpenVkConnection *conn);
 const gchar *openvk_chat_title(OpenVkConnection *conn, gint64 chat_id);
 gchar *openvk_chat_id_to_string(gint64 chat_id);
+
+void openvk_conversations_cache_extended(OpenVkConnection *conn,
+                                         cJSON *response);
 
 #endif /* OPENVK_CONVERSATIONS_H */

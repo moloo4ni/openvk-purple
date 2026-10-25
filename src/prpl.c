@@ -22,6 +22,7 @@
 #include "openvk.h"
 
 #include "conversations.h"
+#include "messages.h"
 #include "peers.h"
 
 #include <libpurple/accountopt.h>
@@ -175,14 +176,17 @@ static int
 openvk_send_im(PurpleConnection *gc, const char *who, const char *message,
                PurpleMessageFlags flags)
 {
-	(void)who;
-	(void)message;
+	OpenVkConnection *conn;
+
 	(void)flags;
 
-	purple_notify_error(gc, "OpenVK",
-	                    "OpenVK messaging is not implemented yet.",
-	                    "Personal dialogs arrive in a later milestone.");
-	return -1;
+	if (gc == NULL)
+		return -1;
+	conn = gc->proto_data;
+	if (conn == NULL || conn->closing)
+		return -1;
+
+	return openvk_messages_send_im(conn, who, message);
 }
 
 static unsigned int

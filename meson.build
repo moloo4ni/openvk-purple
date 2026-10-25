@@ -45,6 +45,8 @@ sources = files(
   'src/auth.c',
   'src/peers.c',
   'src/conversations.c',
+  'src/format.c',
+  'src/messages.c',
   'src/longpoll.c',
   'third_party/cjson/cJSON.c',
 )
@@ -110,6 +112,20 @@ test_peers = executable(
   c_args: test_c_args,
 )
 test('peers', test_peers)
+
+test_format = executable(
+  'test-format',
+  files(
+    'tests/test-format.c',
+    'src/format.c',
+    'src/json.c',
+    'third_party/cjson/cJSON.c',
+  ),
+  include_directories: plugin_inc,
+  dependencies: [glib_dep],
+  c_args: test_c_args,
+)
+test('format', test_format)
 
 protocol_icon_dir = pidgin_datadir / 'pixmaps/pidgin/protocols'
 install_data(

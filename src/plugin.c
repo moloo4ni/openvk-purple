@@ -19,10 +19,13 @@
  */
 
 #include "openvk.h"
+#include "messages.h"
 #include "prpl.h"
 
 #include <libpurple/debug.h>
 #include <libpurple/plugin.h>
+#include <libpurple/conversation.h>
+#include <libpurple/signals.h>
 #include <libpurple/version.h>
 
 static void
@@ -31,6 +34,9 @@ openvk_init(PurplePlugin *plugin)
 	(void)plugin;
 
 	openvk_prpl_init();
+
+	purple_debug_info(OPENVK_DEBUG_CATEGORY,
+	                  "plugin initialized (version %s)", OPENVK_VERSION);
 	purple_debug_info(OPENVK_DEBUG_CATEGORY,
 	                  "plugin initialized (version %s)", OPENVK_VERSION);
 }

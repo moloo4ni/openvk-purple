@@ -9,8 +9,7 @@ libpurple, GLib, and a small vendored JSON parser.
 
 ## Status
 
-This repository is at **M2**: conversations, buddy list, presence, avatars, and
-the room list.
+This repository is at **M3**: personal messages and history on top of M2.
 
 What works now:
 
@@ -40,16 +39,14 @@ What works now:
 
 What does **not** work yet:
 
-- opening a personal dialog, sending messages, and message history;
 - joining and opening a group chat;
-- receiving message bodies;
+- receiving message bodies in group chats;
 - typing notifications;
 - unread counts and attachments;
 - per-chat occupant lists.
 
-The IM and chat callbacks are still placeholders. They show a clear "not
-implemented yet" notice instead of pretending that a message was sent or a chat
-was joined.
+Personal IM text messages and history now work. The chat send/leave/join
+operations are still placeholders and show a clear "not implemented yet" notice.
 
 M1 was accepted with a real password login on Windows 7. M2 has been exercised
 against the local mock server on Linux: the buddy list showed online and offline

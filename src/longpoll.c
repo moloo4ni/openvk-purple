@@ -23,6 +23,7 @@
 #include "api.h"
 #include "http.h"
 #include "json.h"
+#include "messages.h"
 #include "peers.h"
 
 #include <libpurple/debug.h>
@@ -266,7 +267,57 @@ openvk_longpoll_cb(OpenVkConnection *conn, const gchar *body, gsize len,
 			if (user_id <= 0)
 				continue;
 
-			if (code == 8) {
+			if (code == 4) {
+				cJSON *attachments = cJSON_GetArrayItem(event, 7);
+				gint64 message_id = (gint64)cJSON_GetArrayItem(event, 1)->valuedouble;
+				gint64 flags = 0;
+				gint64 peer = 0;
+				gint64 timestamp = 0;
+				const gchar *text = NULL;
+				gint64 from_id = 0;
+				gboolean out = FALSE;
+
+				if (cJSON_IsNumber(cJSON_GetArrayItem(event, 2)))
+					flags = (gint64)cJSON_GetArrayItem(event, 2)->valuedouble;
+				if (cJSON_IsNumber(cJSON_GetArrayItem(event, 3)))
+					peer = (gint64)cJSON_GetArrayItem(event, 3)->valuedouble;
+				if (cJSON_IsNumber(cJSON_GetArrayItem(event, 4)))
+					timestamp = (gint64)cJSON_GetArrayItem(event, 4)->valuedouble;
+
+				if (cJSON_GetArraySize(event) >= 7 &&
+				    cJSON_IsString(cJSON_GetArrayItem(event, 6)))
+					text = cJSON_GetArrayItem(event, 6)->valuestring;
+				else if (cJSON_GetArraySize(event) >= 6 &&
+				         cJSON_IsString(cJSON_GetArrayItem(event, 5)))
+					text = cJSON_GetArrayItem(event, 5)->valuestring;
+
+				out = ((flags & 2) != 0);
+				if (attachments != NULL && cJSON_IsObject(attachments)) {
+					from_id = openvk_json_get_int64(attachments, "from", 0);
+					/* conversation_message_id may be used as cmid; keep in
+					   message_id for now. */
+				}
+				if (from_id == 0) {
+					if (out)
+						from_id = conn->user_id;
+					else if (peer > 0)
+						from_id = peer;
+					else if (peer < 0)
+						from_id = peer;
+				}
+
+				if (peer != 0 && peer < 2000000000) {
+					if (message_id > 0) {
+						openvk_messages_fetch_by_id(
+						    conn, peer, message_id, from_id, out,
+						    (time_t)timestamp, text, attachments);
+					} else if (text != NULL && *text != '\0') {
+						openvk_messages_receive_event(
+						    conn, 0, peer, from_id, out,
+						    (time_t)timestamp, text, attachments);
+					}
+				}
+			} else if (code == 8) {
 				openvk_peer_update_online_user(conn, user_id, TRUE);
 			} else if (code == 9) {
 				openvk_peer_update_online_user(conn, user_id, FALSE);

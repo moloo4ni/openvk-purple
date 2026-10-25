@@ -24,10 +24,14 @@
 #include "conversations.h"
 #include "http.h"
 #include "longpoll.h"
+#include "messages.h"
 #include "peers.h"
 
+#include <libpurple/conversation.h>
 #include <libpurple/debug.h>
+#include <libpurple/plugin.h>
 #include <libpurple/request.h>
+#include <libpurple/signals.h>
 
 #include <string.h>
 
@@ -45,6 +49,7 @@ openvk_connection_new(PurpleConnection *gc)
 	conn->auth_state = OPENVK_AUTH_STATE_NONE;
 	openvk_peers_init(conn);
 	openvk_conversations_init(conn);
+	openvk_messages_init(conn);
 
 	gc->proto_data = conn;
 	return conn;
@@ -60,6 +65,7 @@ openvk_connection_free(OpenVkConnection *conn)
 	openvk_http_request_cancel_all(conn);
 	openvk_longpoll_stop(conn);
 	openvk_conversations_free(conn);
+	openvk_messages_free(conn);
 	openvk_peers_free(conn);
 
 	if (conn->gc != NULL && conn->gc->proto_data == conn)
@@ -163,6 +169,11 @@ openvk_login(PurpleAccount *account)
 	purple_debug_info(OPENVK_DEBUG_CATEGORY, "login requested (auth mode %s)",
 	                  openvk_account_get_auth_mode(account));
 
+	purple_signal_connect(purple_conversations_get_handle(),
+	                      "conversation-created", conn,
+	                      PURPLE_CALLBACK(openvk_messages_conversation_created),
+	                      conn);
+
 	openvk_auth_start(conn);
 }
 
@@ -178,6 +189,10 @@ openvk_close(PurpleConnection *gc)
 		conn->closing = TRUE;
 
 		purple_request_close_with_handle(gc);
+
+		purple_signal_disconnect(purple_conversations_get_handle(),
+		                        "conversation-created", NULL,
+		                        PURPLE_CALLBACK(openvk_messages_conversation_created));
 
 		openvk_connection_free(conn);
 	}

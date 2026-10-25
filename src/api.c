@@ -481,3 +481,116 @@ openvk_api_users_get(OpenVkConnection *conn, OpenVkHttpCallback callback,
 	g_string_free(query, TRUE);
 	return result;
 }
+
+gboolean
+openvk_api_messages_send(OpenVkConnection *conn, gint64 peer_id,
+                         const gchar *message, gint64 random_id,
+                         OpenVkHttpCallback callback, gpointer user_data,
+                         GError **error)
+{
+    GString *query;
+    gchar peer[64];
+    gchar rid[64];
+    gboolean result;
+
+    g_snprintf(peer, sizeof(peer), "%" G_GINT64_FORMAT, peer_id);
+    g_snprintf(rid, sizeof(rid), "%" G_GINT64_FORMAT, random_id);
+
+    query = g_string_new(NULL);
+    openvk_api_append_pair(query, "peer_id", peer);
+    openvk_api_append_pair(query, "message",
+                          message != NULL ? message : "");
+    openvk_api_append_pair(query, "random_id", rid);
+
+    result = openvk_api_method_request(conn, "messages.send", query->str,
+                                      callback, user_data, error);
+    g_string_free(query, TRUE);
+    return result;
+}
+
+gboolean
+openvk_api_messages_get_history(OpenVkConnection *conn, gint64 peer_id,
+                                gint count, gint64 start_message_id, gint rev,
+                                gboolean extended, const gchar *fields,
+                                OpenVkHttpCallback callback,
+                                gpointer user_data, GError **error)
+{
+    GString *query;
+    gchar peer[64];
+    gchar cnt[32];
+    gchar start[64];
+    gchar revision[16];
+    gboolean result;
+
+    g_snprintf(peer, sizeof(peer), "%" G_GINT64_FORMAT, peer_id);
+    g_snprintf(cnt, sizeof(cnt), "%d", count);
+    g_snprintf(start, sizeof(start), "%" G_GINT64_FORMAT, start_message_id);
+    g_snprintf(revision, sizeof(revision), "%d", rev);
+
+    query = g_string_new(NULL);
+    openvk_api_append_pair(query, "peer_id", peer);
+    openvk_api_append_pair(query, "count", cnt);
+    openvk_api_append_pair(query, "rev", revision);
+    openvk_api_append_pair(query, "extended", extended ? "1" : "0");
+    if (fields != NULL && *fields != '\0')
+        openvk_api_append_pair(query, "fields", fields);
+    if (start_message_id > 0)
+        openvk_api_append_pair(query, "start_message_id", start);
+
+    result = openvk_api_method_request(conn, "messages.getHistory", query->str,
+                                      callback, user_data, error);
+    g_string_free(query, TRUE);
+    return result;
+}
+
+gboolean
+openvk_api_messages_get_by_id(OpenVkConnection *conn, const gchar *message_ids,
+                              gboolean extended, const gchar *fields,
+                              OpenVkHttpCallback callback,
+                              gpointer user_data, GError **error)
+{
+    GString *query;
+    gboolean result;
+
+    if (message_ids == NULL || *message_ids == '\0')
+        return FALSE;
+
+    query = g_string_new(NULL);
+    openvk_api_append_pair(query, "message_ids", message_ids);
+    openvk_api_append_pair(query, "extended", extended ? "1" : "0");
+    if (fields != NULL && *fields != '\0')
+        openvk_api_append_pair(query, "fields", fields);
+
+    result = openvk_api_method_request(conn, "messages.getById", query->str,
+                                      callback, user_data, error);
+    g_string_free(query, TRUE);
+    return result;
+}
+
+gboolean
+openvk_api_messages_mark_as_read(OpenVkConnection *conn, gint64 peer_id,
+                                 gint64 start_message_id,
+                                 gboolean mark_conversation_as_read,
+                                 OpenVkHttpCallback callback,
+                                 gpointer user_data, GError **error)
+{
+    GString *query;
+    gchar peer[64];
+    gchar start[64];
+    gboolean result;
+
+    g_snprintf(peer, sizeof(peer), "%" G_GINT64_FORMAT, peer_id);
+    g_snprintf(start, sizeof(start), "%" G_GINT64_FORMAT, start_message_id);
+
+    query = g_string_new(NULL);
+    openvk_api_append_pair(query, "peer_id", peer);
+    openvk_api_append_pair(query, "mark_conversation_as_read",
+                          mark_conversation_as_read ? "1" : "0");
+    if (start_message_id > 0)
+        openvk_api_append_pair(query, "start_message_id", start);
+
+    result = openvk_api_method_request(conn, "messages.markAsRead", query->str,
+                                      callback, user_data, error);
+    g_string_free(query, TRUE);
+    return result;
+}

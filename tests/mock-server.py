@@ -16,6 +16,15 @@ TOKEN = "test-access-token-42"
 LONGPOLL_KEY = "lp-key-42"
 USER_ID = 42
 CHAT_ID = 123
+NEXT_MESSAGE_ID = 2000
+MESSAGES = {
+    7: [
+        {"id": 1000, "date": 1699999999, "out": 1, "from_id": USER_ID,
+         "text": "Hi Bob", "read_state": 1},
+        {"id": 1001, "date": 1700000000, "out": 0, "from_id": 7,
+         "text": "Hello from Bob", "read_state": 0},
+    ],
+}
 COMMUNITY_ID = 456
 
 TEST_AVATAR_PNG = base64.b64decode(
@@ -117,6 +126,14 @@ class Handler(BaseHTTPRequestHandler):
             self._conversations(bearer, query)
         elif parsed.path == "/method/messages.getLongPollServer":
             self._longpoll_server(bearer)
+        elif parsed.path == "/method/messages.getHistory":
+            self._history(bearer, form)
+        elif parsed.path == "/method/messages.getById":
+            self._by_id(bearer, form, query)
+        elif parsed.path == "/method/messages.send":
+            self._send_message(bearer, form)
+        elif parsed.path == "/method/messages.markAsRead":
+            self._mark_read(bearer, form)
         else:
             self._json(404, {"error": {"error_code": 3, "error_msg": "Unknown method passed."}})
 
@@ -267,6 +284,68 @@ class Handler(BaseHTTPRequestHandler):
             },
         )
 
+
+    def _history(self, bearer, form):
+        if bearer != TOKEN:
+            self._json(401, {"error": {"error_code": 5, "error_msg": "bad token"}})
+            return
+        try:
+            peer_id = int(form.get("peer_id", ["0"])[0])
+        except ValueError:
+            peer_id = 0
+        if peer_id < 0:
+            peer_id = -peer_id
+        items = MESSAGES.get(peer_id, [])
+        profiles = [self._profile(), user_profile(7, "Bob", "Online", "bob_online", 1, self.server.base_url)]
+        groups = [community_profile(self.server.base_url)]
+        self._json(200, {"response": {"count": len(items), "items": items,
+                                      "profiles": profiles, "groups": groups}})
+
+    def _by_id(self, bearer, form, query):
+        if bearer != TOKEN:
+            self._json(401, {"error": {"error_code": 5, "error_msg": "bad token"}})
+            return
+        raw_ids = form.get("message_ids", [""])[0]
+        ids = [int(x) for x in raw_ids.split(",") if x.strip().isdigit()]
+        items = []
+        for peer_id, msgs in MESSAGES.items():
+            for msg in msgs:
+                if msg["id"] in ids:
+                    item = dict(msg)
+                    item["peer_id"] = peer_id if peer_id > 0 else -peer_id
+                    # normalize peer for community? keep 7 for tests
+                    items.append({"id": msg["id"], "peer_id": 7, "from_id": msg["from_id"],
+                                  "out": msg["out"], "date": msg["date"],
+                                  "text": msg["text"], "conversation_message_id": msg["id"]})
+        profiles = [self._profile(), user_profile(7, "Bob", "Online", "bob_online", 1, self.server.base_url)]
+        groups = [community_profile(self.server.base_url)]
+        self._json(200, {"response": {"count": len(items), "items": items,
+                                      "profiles": profiles, "groups": groups}})
+
+    def _send_message(self, bearer, form):
+        global NEXT_MESSAGE_ID
+        if bearer != TOKEN:
+            self._json(401, {"error": {"error_code": 5, "error_msg": "bad token"}})
+            return
+        try:
+            peer_id = int(form.get("peer_id", ["0"])[0])
+        except ValueError:
+            peer_id = 0
+        message = form.get("message", [""])[0]
+        NEXT_MESSAGE_ID += 1
+        mid = NEXT_MESSAGE_ID
+        MESSAGES.setdefault(7, []).append({"id": mid, "date": int(time.time()),
+                                           "out": 1, "from_id": USER_ID,
+                                           "text": message, "read_state": 1})
+        self._json(200, {"response": mid})
+
+    def _mark_read(self, bearer, form):
+        if bearer != TOKEN:
+            self._json(401, {"error": {"error_code": 5, "error_msg": "bad token"}})
+            return
+        self._json(200, {"response": 1})
+
+
     def _longpoll(self, query):
         if query.get("key", [""])[0] != LONGPOLL_KEY:
             self._json(200, {"failed": 2})
@@ -283,6 +362,14 @@ class Handler(BaseHTTPRequestHandler):
                 updates.append([8, 7, 0])
             elif self.server.presence == "offline":
                 updates.append([9, 7, 0, int(time.time())])
+        elif self.server.longpoll_count == 1:
+            global NEXT_MESSAGE_ID
+            NEXT_MESSAGE_ID += 1
+            incoming_id = NEXT_MESSAGE_ID
+            MESSAGES.setdefault(7, []).append({"id": incoming_id, "date": int(time.time()),
+                                             "out": 0, "from_id": 7,
+                                             "text": "Incoming from mock", "read_state": 0})
+            updates.append([4, incoming_id, 0, 7, int(time.time()), "", "Incoming from mock", {"from": 7, "conversation_message_id": incoming_id}])
         self.server.longpoll_count += 1
 
         if not updates:

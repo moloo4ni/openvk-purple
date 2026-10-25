@@ -282,7 +282,7 @@ openvk_conversations_complete(OpenVkConnection *conn)
 	}
 }
 
-static void
+void
 openvk_conversations_cache_extended(OpenVkConnection *conn, cJSON *response)
 {
 	cJSON *profiles;

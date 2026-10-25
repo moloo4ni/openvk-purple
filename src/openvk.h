@@ -46,6 +46,12 @@ struct _OpenVkConnection {
 	gboolean conversations_loading;
 	OpenVkConversationsLoad *conversations;
 	OpenVkLongpoll *longpoll;
+
+	GHashTable *seen_messages;
+	GHashTable *last_message_by_peer;
+	GHashTable *read_throttle;
+	GQueue *send_queue;
+	GList *message_fetches;
 };
 
 OpenVkConnection *openvk_connection_new(PurpleConnection *gc);

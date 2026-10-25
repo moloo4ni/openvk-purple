@@ -61,4 +61,30 @@ gboolean openvk_api_method_request(OpenVkConnection *conn,
                                    OpenVkHttpCallback callback,
                                    gpointer user_data, GError **error);
 
+
+gboolean openvk_api_messages_send(OpenVkConnection *conn, gint64 peer_id,
+                                  const gchar *message, gint64 random_id,
+                                  OpenVkHttpCallback callback,
+                                  gpointer user_data, GError **error);
+
+gboolean openvk_api_messages_get_history(OpenVkConnection *conn, gint64 peer_id,
+                                        gint count, gint64 start_message_id,
+                                        gint rev, gboolean extended,
+                                        const gchar *fields,
+                                        OpenVkHttpCallback callback,
+                                        gpointer user_data, GError **error);
+
+gboolean openvk_api_messages_get_by_id(OpenVkConnection *conn,
+                                      const gchar *message_ids,
+                                      gboolean extended, const gchar *fields,
+                                      OpenVkHttpCallback callback,
+                                      gpointer user_data, GError **error);
+
+gboolean openvk_api_messages_mark_as_read(OpenVkConnection *conn,
+                                         gint64 peer_id,
+                                         gint64 start_message_id,
+                                         gboolean mark_conversation_as_read,
+                                         OpenVkHttpCallback callback,
+                                         gpointer user_data, GError **error);
+
 #endif /* OPENVK_API_H */
