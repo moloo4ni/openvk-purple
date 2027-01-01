@@ -48,10 +48,25 @@ struct _OpenVkConnection {
 	OpenVkLongpoll *longpoll;
 
 	GHashTable *seen_messages;
+	/*
+	 * random_id of every messages.send this plugin issued and has a
+	 * stake in, keyed by the decimal random_id; the value records the
+	 * peer and, for outcomes that stayed ambiguous, a deadline (see
+	 * OpenVkOwnRandomRecord in messages.h).  Used to tell the own
+	 * long-poll echoes from messages the account sent through another
+	 * client; active sends never expire, ambiguous tombstones do.
+	 */
+	GHashTable *own_random_ids;
 	GHashTable *last_message_by_peer;
 	GHashTable *read_throttle;
 	GQueue *send_queue;
 	GList *message_fetches;
+	GList *history_requests;
+	GList *pending_sends;
+	GList *chat_topic_requests;
+	GList *chat_refresh_requests;
+	GList *chat_leave_requests;
+	GHashTable *chat_refresh_generations;
 };
 
 OpenVkConnection *openvk_connection_new(PurpleConnection *gc);

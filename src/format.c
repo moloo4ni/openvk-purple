@@ -25,6 +25,8 @@
 #include <glib.h>
 #include <string.h>
 
+#include <libpurple/util.h>
+
 static gchar *
 openvk_format_dup_field(cJSON *object, const gchar *key)
 {
@@ -385,6 +387,30 @@ openvk_format_vk_text(const gchar *text)
         g_string_free(brackets, TRUE);
         return g_string_free(final, FALSE);
     }
+}
+
+gchar *
+openvk_format_outgoing_plain(const gchar *markup)
+{
+    gchar *xhtml = NULL;
+    gchar *plain = NULL;
+
+    /*
+     * What the IM UI hands to a non-HTML protocol is marked-up HTML
+     * (e.g. "<b>hi</b>").  The OpenVK API expects the plain text of the
+     * message, so feed the markup through libpurple's own converter
+     * and send the destination produced for plain text -- never the
+     * XHTML destination.  Both outputs are always allocated when the
+     * input is non-NULL; free the unused one right away.
+     */
+    if (markup == NULL)
+        return g_strdup("");
+
+    purple_markup_html_to_xhtml(markup, &xhtml, &plain);
+
+    g_free(xhtml);
+
+    return (plain != NULL) ? plain : g_strdup("");
 }
 
 gchar *

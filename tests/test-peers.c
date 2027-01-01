@@ -21,6 +21,16 @@
 #include <glib.h>
 
 #include "peers.h"
+#include "conversations.h"
+
+/* Chat icon lookup is not used by these pure peer-name tests. */
+PurpleChat *
+openvk_find_blist_chat(PurpleAccount *account, const gchar *name)
+{
+	(void)account;
+	(void)name;
+	return NULL;
+}
 
 /* peers.c references this account option only when avatars are requested. */
 gboolean

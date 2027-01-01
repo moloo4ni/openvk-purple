@@ -21,6 +21,8 @@
 #include "auth.h"
 
 #include "api.h"
+#include "diag.h"
+
 #include "conversations.h"
 #include "json.h"
 #include "peers.h"
@@ -33,7 +35,6 @@
 #include <string.h>
 
 #define OPENVK_MAX_2FA_ATTEMPTS 3
-#define OPENVK_MAX_ERROR_CHARS 240
 #define OPENVK_MAX_TOKEN_LENGTH 4096
 
 static void openvk_auth_prompt_2fa(OpenVkConnection *conn,
@@ -67,59 +68,6 @@ openvk_auth_token_is_safe(const gchar *token)
 	}
 
 	return TRUE;
-}
-
-static gchar *
-openvk_auth_safe_server_message(OpenVkConnection *conn, const gchar *message)
-{
-	gchar *clean;
-	gchar *cursor;
-	const gchar *token;
-	const gchar *password;
-	gsize characters;
-
-	if (message == NULL || *message == '\0')
-		return NULL;
-
-	clean = g_strdup(message);
-
-	for (cursor = clean; *cursor != '\0'; cursor++) {
-		guchar value = (guchar)*cursor;
-
-		if (value < 0x20 || value == 0x7F)
-			*cursor = ' ';
-	}
-
-	g_strstrip(clean);
-
-	if (*clean == '\0' || !g_utf8_validate(clean, -1, NULL)) {
-		g_free(clean);
-		return NULL;
-	}
-
-	characters = g_utf8_strlen(clean, -1);
-	if (characters > OPENVK_MAX_ERROR_CHARS) {
-		const gchar *end = g_utf8_offset_to_pointer(clean,
-		                                            OPENVK_MAX_ERROR_CHARS);
-		gchar *shortened = g_strndup(clean, end - clean);
-
-		g_free(clean);
-		clean = shortened;
-	}
-
-	token = (conn != NULL) ? conn->token : NULL;
-	password = (conn != NULL && conn->gc != NULL)
-	               ? purple_connection_get_password(conn->gc)
-	               : NULL;
-
-	if ((token != NULL && *token != '\0' && strstr(clean, token) != NULL) ||
-	    (password != NULL && *password != '\0' &&
-	     strstr(clean, password) != NULL)) {
-		g_free(clean);
-		return NULL;
-	}
-
-	return clean;
 }
 
 static void
@@ -162,7 +110,7 @@ openvk_auth_report_network_error(OpenVkConnection *conn, const gchar *error)
 	}
 
 	{
-		gchar *safe = openvk_auth_safe_server_message(conn, error);
+		gchar *safe = openvk_safe_server_text(conn, error);
 
 		if (safe != NULL)
 			message = g_strdup_printf("Could not connect to OpenVK: %s",
@@ -232,7 +180,7 @@ openvk_auth_report_api_error(OpenVkConnection *conn, gint code,
 		return;
 	}
 
-	safe = openvk_auth_safe_server_message(conn, server_message);
+	safe = openvk_safe_server_text(conn, server_message);
 
 	if (safe != NULL && purple_strcasestr(safe, "IM Service is disabled")) {
 		g_free(safe);
@@ -570,7 +518,7 @@ openvk_auth_profile_cb(OpenVkConnection *conn, const gchar *body, gsize len,
 	conn->twofa_attempts = 0;
 
 	purple_debug_info(OPENVK_DEBUG_CATEGORY,
-	                  "authenticated as user %" G_GINT64_FORMAT,
+	                  "authenticated as user %" G_GINT64_FORMAT "\n",
 	                  conn->user_id);
 
 	cJSON_Delete(root);
@@ -704,7 +652,7 @@ openvk_auth_start(OpenVkConnection *conn)
 	    !openvk_api_base_is_local(conn->api_base)) {
 		purple_debug_warning(
 		    OPENVK_DEBUG_CATEGORY,
-		    "the API base uses plain HTTP; credentials are not protected");
+		    "the API base uses plain HTTP; credentials are not protected\n");
 		purple_notify_warning(
 		    conn->gc, "OpenVK", "Insecure API connection",
 		    "The API base uses plain HTTP. Your password, token, and "
@@ -741,7 +689,7 @@ openvk_auth_start(OpenVkConnection *conn)
 		g_free(token);
 
 		purple_debug_info(OPENVK_DEBUG_CATEGORY,
-		                  "login: token mode, API base %s",
+		                  "login: token mode, API base %s\n",
 		                  conn->api_base);
 		openvk_auth_request_profile(conn);
 		return;
@@ -766,6 +714,6 @@ openvk_auth_start(OpenVkConnection *conn)
 	}
 
 	purple_debug_info(OPENVK_DEBUG_CATEGORY,
-	                  "login: password mode, API base %s", conn->api_base);
+	                  "login: password mode, API base %s\n", conn->api_base);
 	openvk_auth_request_token(conn, NULL);
 }

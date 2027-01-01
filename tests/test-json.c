@@ -153,7 +153,8 @@ static void
 test_number_helpers(void)
 {
 	const char *text =
-	    "{\"number\":123,\"string\":\"456\",\"bad\":\"x\",\"float\":1.9}";
+	    "{\"number\":123,\"string\":\"456\",\"bad\":\"x\",\"float\":1.9,"
+	    "\"yes\":true,\"no\":false}";
 	cJSON *root;
 
 	root = parse_text(text);
@@ -164,6 +165,8 @@ test_number_helpers(void)
 	g_assert_cmpint(openvk_json_get_int64(root, "bad", -1), ==, -1);
 	g_assert_cmpint(openvk_json_get_int64(root, "missing", -1), ==, -1);
 	g_assert_cmpint(openvk_json_get_int64(root, "float", -1), ==, 1);
+	g_assert_cmpint(openvk_json_get_int64(root, "yes", -1), ==, 1);
+	g_assert_cmpint(openvk_json_get_int64(root, "no", -1), ==, 0);
 
 	cJSON_Delete(root);
 }

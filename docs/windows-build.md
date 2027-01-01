@@ -7,11 +7,9 @@ libpurple's built-in HTTP client and a vendored copy of cJSON instead.
 
 The Windows build is cross-compiled from Linux with MinGW-w64.
 
-M2 adds conversation discovery on top of M1 authentication. After installing
-the DLL you can add an OpenVK account, log in with a password or token,
-complete a 2FA prompt, and load dialogs, communities, chats, avatars, presence,
-and the room list. Sending and receiving message bodies and opening chats are
-still M3 placeholders.
+M4 includes personal messaging and group chats. The Windows DLL cross-build
+has been verified. Messaging and group chats still need testing in Pidgin
+on Windows 7. See the [M4 checklist](m4-test-checklist.md).
 
 ## Why `_USE_32BIT_TIME_T` is required
 
@@ -34,8 +32,33 @@ Pidgin could crash. Always compile the Windows plugin with:
   libraries;
 - `pidgin-2.14.14.tar.bz2` — libpurple headers.
 
-They are stored in `.deps/win32/` by default. Override the location with
-`OPENVK_WIN_DEPS`.
+They are stored in `.deps/win32/` by default (`OPENVK_WIN_DEPS` overrides
+the location). The script:
+
+1. checks for every tool it will use this run — `curl` for downloading,
+   `7z` for the two zips, `tar` and `bzip2` for the source tarball,
+   `sha256sum` for verification — and exits with the missing commands, why
+   each is needed and the Arch package names (`curl 7zip tar bzip2`)
+   **before** downloading anything. A complete healthy cache skips the
+   download/extract tools entirely and only verifies checksums;
+2. verifies each archive (cached or freshly downloaded via a temporary
+   `*.part` file) against a pinned SHA-256 from the publishers (the pidgin
+   files from the official Pidgin `.sha256sum`/`.asc` artifacts, the GTK
+   bundle — published by GNOME without checksums — from independent
+   third-party pins, see the comments in the script); a mismatch aborts
+   with the exact recovery command and never deletes anything itself;
+3. extracts each component into a staging directory first and publishes it
+   only after the files `scripts/build-win32.sh` really uses are present
+   (`libpurple.dll`; the GLib headers roots and the three
+   `lib*-2.0.dll.a` import libraries; the libpurple headers). A half-extracted
+   directory is detected and rebuilt from the verified archive, its damaged
+   old copy is kept as `*.broken-<timestamp>`.
+
+Repairing a damaged cache needs no extra commands: re-run
+`scripts/fetch-win32-deps.sh`. It fixes only what is broken, leaves healthy
+components and archives untouched, and does not re-download anything
+needlessly. To investigate a reported discrepancy in the downloaded archives,
+follow the `rm '<archive>'` command the script prints, then re-run.
 
 ## Build
 
@@ -60,7 +83,8 @@ script fails if libsoup, json-glib, libgcc, UCRT, or `api-ms-win-crt-*` appears.
 ## Install in the VM
 
 1. Install Pidgin 2.14.14 offline in the Windows 7 VM.
-2. Copy `openvk.dll` through `win7share`.
+2. Copy `openvk.dll` into the VM with any transfer method (shared folder,
+   USB drive, download link, ...).
 3. Put it in `%APPDATA%\.purple\plugins\openvk.dll`.
 4. Start Pidgin from a command prompt:
 
@@ -90,8 +114,10 @@ data/openvk-48.png  ->  <Pidgin install>\pixmaps\pidgin\protocols\48\openvk.png
 Pidgin loads the file without scaling it. A 48x48 icon in the `16` directory is
 displayed at 48x48 and breaks the protocol list layout.
 
-The `install-openvk-test.cmd` script in the test share does this. If Pidgin is
-installed under `Program Files`, run the script as administrator or copy the
+Copy the PNGs into those directories manually (a private test-share helper
+script did this on the development machine, but it is not part of this
+repository). If Pidgin is
+installed under `Program Files`, run as administrator or copy the
 files manually. Restart Pidgin after changing the icons. The icon is optional,
 but it is included in the test share and should be present for the final test.
 

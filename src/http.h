@@ -69,6 +69,11 @@ gboolean openvk_http_get(OpenVkConnection *conn, const char *url,
                          OpenVkHttpCallback callback, gpointer user_data,
                          GError **error);
 
+/* Image GET only: reject non-2xx/invalid HTTP replies; callback receives body only. */
+gboolean openvk_http_get_image(OpenVkConnection *conn, const char *url,
+                               guint timeout_seconds, OpenVkHttpCallback callback,
+                               gpointer user_data, GError **error);
+
 void openvk_http_request_cancel(OpenVkHttpRequest *request);
 void openvk_http_request_cancel_all(OpenVkConnection *conn);
 

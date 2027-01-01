@@ -21,7 +21,11 @@
 #include "prpl.h"
 #include "openvk.h"
 
+#include "api.h"
+#include "diag.h"
+
 #include "conversations.h"
+#include "json.h"
 #include "messages.h"
 #include "peers.h"
 
@@ -33,6 +37,17 @@
 #include <libpurple/version.h>
 
 #include <string.h>
+
+static void openvk_chat_leave_cb(OpenVkConnection *conn, const gchar *body,
+                                 gsize len, const gchar *error,
+                                 gpointer user_data);
+static void openvk_blist_leave_chat_cb(PurpleBlistNode *node, gpointer data);
+static void openvk_chat_invite_cb(OpenVkConnection *conn, const gchar *body,
+                                  gsize len, const gchar *error,
+                                  gpointer user_data);
+static void openvk_chat_topic_cb(OpenVkConnection *conn, const gchar *body,
+                                 gsize len, const gchar *error,
+                                 gpointer user_data);
 
 static const char *
 openvk_list_icon(PurpleAccount *account, PurpleBuddy *buddy)
@@ -82,12 +97,6 @@ openvk_chat_info(PurpleConnection *gc)
 	entry->required = TRUE;
 	info = g_list_append(info, entry);
 
-	entry = g_new0(struct proto_chat_entry, 1);
-	entry->label = "Invite link (optional)";
-	entry->identifier = "invite";
-	entry->required = FALSE;
-	info = g_list_append(info, entry);
-
 	return info;
 }
 
@@ -95,8 +104,6 @@ static GHashTable *
 openvk_chat_info_defaults(PurpleConnection *gc, const char *chat_name)
 {
 	GHashTable *defaults;
-	const char *value;
-	gchar *end = NULL;
 	gint64 chat_id;
 
 	(void)gc;
@@ -104,13 +111,8 @@ openvk_chat_info_defaults(PurpleConnection *gc, const char *chat_name)
 	defaults = g_hash_table_new_full(g_str_hash, g_str_equal, NULL, g_free);
 
 	if (chat_name != NULL && *chat_name != '\0') {
-		value = chat_name;
-
-		if (g_str_has_prefix(value, "#chat"))
-			value += 5;
-
-		chat_id = g_ascii_strtoll(value, &end, 10);
-		if (end != value && end != NULL && *end == '\0' && chat_id > 0) {
+		chat_id = openvk_chat_id_from_string(chat_name);
+		if (chat_id > 0) {
 			gchar *id_string = g_strdup_printf("%" G_GINT64_FORMAT,
 			                                   chat_id);
 			g_hash_table_insert(defaults, "chat_id", id_string);
@@ -123,53 +125,244 @@ openvk_chat_info_defaults(PurpleConnection *gc, const char *chat_name)
 static void
 openvk_join_chat(PurpleConnection *gc, GHashTable *components)
 {
-	const char *chat_id;
+	OpenVkConnection *conn;
+	const char *chat_id_str;
+	gint64 chat_id;
 
-	(void)components;
+	if (gc == NULL)
+		return;
+	conn = gc->proto_data;
+	if (conn == NULL || conn->closing)
+		return;
 
-	chat_id = g_hash_table_lookup(components, "chat_id");
-	purple_debug_info(OPENVK_DEBUG_CATEGORY,
-	                  "join chat requested: %s",
-	                  chat_id != NULL ? chat_id : "(none)");
-	purple_notify_error(gc, "OpenVK",
-	                    "OpenVK chat support is not implemented yet.",
-	                    "Group chats arrive in a later milestone.");
+	chat_id_str = g_hash_table_lookup(components, "chat_id");
+	if (chat_id_str == NULL || *chat_id_str == '\0') {
+		purple_notify_error(gc, "OpenVK", "Could not join the OpenVK chat.",
+		                    "The chat ID is missing.");
+		return;
+	}
+
+	chat_id = openvk_chat_id_from_string(chat_id_str);
+	if (chat_id <= 0) {
+		purple_notify_error(gc, "OpenVK", "Could not join the OpenVK chat.",
+		                    "The chat ID is invalid.");
+		return;
+	}
+
+	openvk_chat_join(conn, gc, chat_id);
 }
 
 static char *
 openvk_get_chat_name(GHashTable *components)
 {
-	const char *chat_id;
-	const char *title;
+	const char *chat_id = g_hash_table_lookup(components, "chat_id");
 
-	title = g_hash_table_lookup(components, "title");
-	if (title != NULL && *title != '\0')
-		return g_strdup(title);
-
-	chat_id = g_hash_table_lookup(components, "chat_id");
-	if (chat_id == NULL || *chat_id == '\0')
-		return g_strdup("#chat");
-	if (g_str_has_prefix(chat_id, "#chat"))
-		return g_strdup(chat_id);
-	return g_strdup_printf("#chat%s", chat_id);
+	return openvk_chat_internal_name(openvk_chat_id_from_string(chat_id));
 }
 
+/*
+ * Pidgin destroys a chat conversation by calling chat_leave() when the chat
+ * window is closed.  That must never leave the chat on the server: closing a
+ * window only hides it locally.  Reopening the chat later restores the same
+ * membership, member list, and history.
+ */
 static void
 openvk_chat_leave(PurpleConnection *gc, int id)
 {
-	(void)gc;
-	(void)id;
+	OpenVkConnection *conn = (gc != NULL) ? gc->proto_data : NULL;
+
+	/*
+	 * The window was closed locally.  This must never leave the chat on
+	 * the server; openvk_chat_window_closed documents that contract and
+	 * is covered by the "window close does not leave" regression test.
+	 */
+	openvk_chat_window_closed(conn, id);
+}
+
+static void
+openvk_chat_leave_cb(OpenVkConnection *conn, const gchar *body, gsize len,
+                     const gchar *error, gpointer user_data)
+{
+	gint chat_id = GPOINTER_TO_INT(user_data);
+	PurpleConversation *conv;
+	cJSON *root;
+	gint code = 0;
+	gchar *api_message = NULL;
+	gboolean needs_validation = FALSE;
+
+	if (conn != NULL && conn->chat_leave_requests != NULL)
+		conn->chat_leave_requests =
+		    g_list_remove(conn->chat_leave_requests,
+		                  GINT_TO_POINTER(chat_id));
+
+	if (conn == NULL || conn->closing)
+		return;
+
+	if (error != NULL) {
+		openvk_chat_op_fail(conn, "Could not leave the OpenVK chat.",
+		                    "leave", chat_id,
+		                    OPENVK_ERROR_CLASS_TRANSPORT, 0, error);
+		return;
+	}
+
+	root = openvk_json_parse(body, len);
+	if (root == NULL || !cJSON_IsObject(root)) {
+		cJSON_Delete(root);
+		openvk_chat_op_fail(conn, "Could not leave the OpenVK chat.",
+		                    "leave", chat_id, OPENVK_ERROR_CLASS_INVALID, 0,
+		                    NULL);
+		return;
+	}
+
+	if (openvk_json_check_error(root, &code, &api_message,
+	                            &needs_validation)) {
+		/* The code is kept together with the server text (DX-10). */
+		openvk_chat_op_fail(conn, "Could not leave the OpenVK chat.",
+		                    "leave", chat_id, OPENVK_ERROR_CLASS_API, code,
+		                    api_message);
+		g_free(api_message);
+		cJSON_Delete(root);
+		return;
+	}
+
+	cJSON_Delete(root);
+
+	conv = purple_find_chat(conn->gc, chat_id);
+	serv_got_chat_left(conn->gc, chat_id);
+	if (conv != NULL)
+		purple_conversation_destroy(conv);
+
+	purple_notify_info(conn->gc, "OpenVK", "Left the OpenVK chat.",
+	                   "The chat was left on OpenVK and its window was closed.");
+}
+
+static void
+openvk_chat_leave_remote(OpenVkConnection *conn, gint chat_id)
+{
+	GError *error = NULL;
+
+	if (conn == NULL || conn->closing || chat_id <= 0 ||
+	    conn->user_id <= 0 || conn->gc == NULL)
+		return;
+
+	if (g_list_find(conn->chat_leave_requests,
+	                GINT_TO_POINTER(chat_id)) != NULL)
+		return;
+
+	conn->chat_leave_requests =
+	    g_list_append(conn->chat_leave_requests,
+	                  GINT_TO_POINTER(chat_id));
+
+	if (!openvk_api_chat_remove_user(conn, chat_id, conn->user_id,
+	                                 openvk_chat_leave_cb,
+	                                 GINT_TO_POINTER(chat_id), &error)) {
+		conn->chat_leave_requests =
+		    g_list_remove(conn->chat_leave_requests,
+		                  GINT_TO_POINTER(chat_id));
+		openvk_chat_op_fail(conn, "Could not leave the OpenVK chat.",
+		                    "leave", chat_id, OPENVK_ERROR_CLASS_REQUEST, 0,
+		                    error != NULL ? error->message : NULL);
+		g_clear_error(&error);
+	}
+}
+
+static void
+openvk_blist_leave_chat_cb(PurpleBlistNode *node, gpointer data)
+{
+	PurpleChat *chat;
+	PurpleAccount *account;
+	PurpleConnection *gc;
+	OpenVkConnection *conn;
+	gint chat_id = GPOINTER_TO_INT(data);
+
+	if (node == NULL || !PURPLE_BLIST_NODE_IS_CHAT(node) || chat_id <= 0)
+		return;
+
+	chat = (PurpleChat *)node;
+	account = purple_chat_get_account(chat);
+	if (account == NULL)
+		return;
+	gc = purple_account_get_connection(account);
+	if (gc == NULL)
+		return;
+	conn = gc->proto_data;
+	if (conn == NULL || conn->closing)
+		return;
+
+	openvk_chat_leave_remote(conn, chat_id);
+}
+
+static GList *
+openvk_blist_node_menu(PurpleBlistNode *node)
+{
+	PurpleChat *chat;
+	PurpleAccount *account;
+	PurpleConnection *gc;
+	OpenVkConnection *conn;
+	GHashTable *components;
+	const gchar *id_string;
+	gint64 chat_id;
+	PurpleMenuAction *action;
+
+	if (node == NULL || !PURPLE_BLIST_NODE_IS_CHAT(node))
+		return NULL;
+
+	chat = (PurpleChat *)node;
+	account = purple_chat_get_account(chat);
+	if (account == NULL)
+		return NULL;
+	gc = purple_account_get_connection(account);
+	if (gc == NULL)
+		return NULL;
+	conn = gc->proto_data;
+	if (conn == NULL || conn->closing)
+		return NULL;
+
+	components = purple_chat_get_components(chat);
+	id_string = g_hash_table_lookup(components, "chat_id");
+	chat_id = openvk_chat_id_from_string(id_string);
+	if (chat_id <= 0 || chat_id > G_MAXINT)
+		return NULL;
+
+	action = purple_menu_action_new(
+	    "Leave OpenVK chat", PURPLE_CALLBACK(openvk_blist_leave_chat_cb),
+	    GINT_TO_POINTER((gint)chat_id), NULL);
+
+	return g_list_append(NULL, action);
 }
 
 static int
 openvk_chat_send(PurpleConnection *gc, int id, const char *message,
                  PurpleMessageFlags flags)
 {
-	(void)gc;
-	(void)id;
-	(void)message;
+	OpenVkConnection *conn;
+	PurpleConversation *conv;
+	PurpleConvChat *chat;
+
 	(void)flags;
-	return -1;
+
+	if (gc == NULL || id <= 0 || message == NULL || *message == '\0')
+		return -1;
+
+	conn = gc->proto_data;
+	if (conn == NULL || conn->closing)
+		return -1;
+
+	/*
+	 * Pidgin already disables the entry for a left chat, but other UIs may
+	 * still call the protocol.  Sending must never silently re-join: use the
+	 * API-derived left state and keep history read-only.
+	 */
+	conv = purple_find_chat(gc, id);
+	chat = (conv != NULL) ? purple_conversation_get_chat_data(conv) : NULL;
+	if (chat != NULL && purple_conv_chat_has_left(chat)) {
+		purple_notify_error(gc, "OpenVK", "OpenVK message was not sent",
+		                    "You have left this OpenVK chat; its history is "
+		                    "read-only.");
+		return -1;
+	}
+
+	return openvk_messages_send_chat(conn, id, message);
 }
 
 static int
@@ -202,40 +395,39 @@ openvk_send_typing(PurpleConnection *gc, const char *name,
 static void
 openvk_convo_closed(PurpleConnection *gc, const char *who)
 {
-	OpenVkConnection *conn;
 	PurpleAccount *account;
 	PurpleConversation *conv;
 	GHashTable *inserted;
-	gint64 peer_id;
 
-	if (gc == NULL)
+	if (gc == NULL || who == NULL)
 		return;
-	conn = gc->proto_data;
 	account = purple_connection_get_account(gc);
-	if (conn == NULL || account == NULL || who == NULL)
+	if (account == NULL)
 		return;
 
+	/*
+	 * Pidgin calls convo_closed() only for IM conversations.  The chat
+	 * equivalent is handled by the deleting-conversation signal; do not
+	 * touch the global seen-message state here, or reopening a dialog would
+	 * suppress its history.
+	 */
 	conv = purple_find_conversation_with_account(PURPLE_CONV_TYPE_IM, who,
 	                                            account);
-	if (conv != NULL) {
-		inserted = purple_conversation_get_data(conv,
-		                                       "openvk-history-inserted");
-		if (inserted != NULL) {
-			g_hash_table_destroy(inserted);
-			purple_conversation_set_data(conv, "openvk-history-inserted",
-			                            NULL);
-		}
-	}
+	if (conv == NULL)
+		return;
 
-	peer_id = openvk_messages_peer_from_name(who);
-	if (peer_id != 0)
-		openvk_messages_reset_peer(conn, peer_id);
+	inserted = purple_conversation_get_data(conv, "openvk-history-inserted");
+	if (inserted != NULL) {
+		g_hash_table_destroy(inserted);
+		purple_conversation_set_data(conv, "openvk-history-inserted", NULL);
+	}
 }
 
 static const char *
 openvk_normalize(const PurpleAccount *account, const char *who)
 {
 	static gchar *normalized = NULL;
+	gchar *lower = NULL;
 
 	(void)account;
 
@@ -247,7 +439,11 @@ openvk_normalize(const PurpleAccount *account, const char *who)
 
 	normalized = g_strdup(who);
 	g_strstrip(normalized);
-	g_ascii_strdown(normalized, -1);
+	/* g_ascii_strdown() returns a fresh copy; the return value must not
+	 * be dropped, unlike the deprecated in-place g_strdown(). */
+	lower = g_ascii_strdown(normalized, -1);
+	g_free(normalized);
+	normalized = lower;
 
 	if (*normalized == '\0') {
 		g_free(normalized);
@@ -277,11 +473,261 @@ openvk_get_cb_alias(PurpleConnection *gc, int id, const char *who)
 }
 
 static void
+openvk_chat_invite(PurpleConnection *gc, int id, const char *message,
+                   const char *who)
+{
+	OpenVkConnection *conn;
+	gint64 user_id = 0;
+	gboolean is_group = FALSE;
+	GError *error = NULL;
+
+	(void)message;
+
+	if (gc == NULL || id <= 0 || who == NULL || *who == '\0')
+		return;
+	conn = gc->proto_data;
+	if (conn == NULL || conn->closing)
+		return;
+
+	if (!openvk_peer_name_parse(who, &user_id, &is_group) || is_group ||
+	    user_id <= 0) {
+		purple_notify_error(gc, "OpenVK", "Could not invite the user.",
+		                    "The user name must be u<id>.");
+		return;
+	}
+
+	if (!openvk_api_chat_add_user(conn, id, user_id,
+	                              openvk_chat_invite_cb,
+	                              GINT_TO_POINTER(id), &error)) {
+		openvk_chat_op_fail(conn, "Could not invite the user.",
+		                    "invite the user into", id,
+		                    OPENVK_ERROR_CLASS_REQUEST, 0,
+		                    error != NULL ? error->message : NULL);
+		g_clear_error(&error);
+	}
+}
+
+static void
+openvk_chat_invite_cb(OpenVkConnection *conn, const gchar *body, gsize len,
+                      const gchar *error, gpointer user_data)
+{
+	cJSON *root;
+	gint code = 0;
+	gchar *api_message = NULL;
+	gboolean needs_validation = FALSE;
+	/* Integer-only callback data (Bugfix 2.1): the OpenVK chat id. */
+	gint chat_id = GPOINTER_TO_INT(user_data);
+
+	if (conn == NULL || conn->closing)
+		return;
+
+	if (error != NULL) {
+		openvk_chat_op_fail(conn, "Could not invite the user.",
+		                    "invite the user into", chat_id,
+		                    OPENVK_ERROR_CLASS_TRANSPORT, 0, error);
+		return;
+	}
+
+	root = openvk_json_parse(body, len);
+	if (root == NULL || !cJSON_IsObject(root)) {
+		cJSON_Delete(root);
+		openvk_chat_op_fail(conn, "Could not invite the user.",
+		                    "invite the user into", chat_id,
+		                    OPENVK_ERROR_CLASS_INVALID, 0, NULL);
+		return;
+	}
+
+	if (openvk_json_check_error(root, &code, &api_message,
+	                            &needs_validation)) {
+		/* The code is kept together with the server text (DX-10). */
+		openvk_chat_op_fail(conn, "Could not invite the user.",
+		                    "invite the user into", chat_id,
+		                    OPENVK_ERROR_CLASS_API, code, api_message);
+		g_free(api_message);
+		cJSON_Delete(root);
+		return;
+	}
+
+	cJSON_Delete(root);
+
+	purple_notify_info(conn->gc, "OpenVK", "User invited.",
+	                   "The invitation was sent to OpenVK.");
+}
+
+typedef struct {
+	gint chat_id;
+	gchar *title;
+} OpenVkChatTopicRequest;
+
+static void
+openvk_chat_topic_request_free(OpenVkChatTopicRequest *request)
+{
+    if (request == NULL)
+        return;
+    g_free(request->title);
+    g_free(request);
+}
+
+void
+openvk_chat_topic_requests_free(OpenVkConnection *conn)
+{
+    if (conn == NULL || conn->chat_topic_requests == NULL)
+        return;
+
+    g_list_free_full(conn->chat_topic_requests,
+                     (GDestroyNotify)openvk_chat_topic_request_free);
+    conn->chat_topic_requests = NULL;
+}
+
+static void
 openvk_set_chat_topic(PurpleConnection *gc, int id, const char *topic)
 {
-	(void)gc;
-	(void)id;
-	(void)topic;
+	OpenVkConnection *conn;
+	GError *error = NULL;
+
+	if (gc == NULL || id <= 0 || topic == NULL || *topic == '\0')
+		return;
+	conn = gc->proto_data;
+	if (conn == NULL || conn->closing)
+		return;
+
+	{
+		OpenVkChatTopicRequest *request = g_new0(OpenVkChatTopicRequest, 1);
+
+		request->chat_id = id;
+		request->title = g_strdup(topic);
+		conn->chat_topic_requests = g_list_append(conn->chat_topic_requests,
+		                                          request);
+		if (!openvk_api_chat_edit_title(conn, id, topic, openvk_chat_topic_cb,
+		                                request, &error)) {
+			conn->chat_topic_requests = g_list_remove(conn->chat_topic_requests,
+			                                          request);
+			g_free(request->title);
+			g_free(request);
+			openvk_chat_op_fail(conn,
+			                    "Could not change the OpenVK chat title.",
+			                    "change the title of", id,
+			                    OPENVK_ERROR_CLASS_REQUEST, 0,
+			                    error != NULL ? error->message : NULL);
+			g_clear_error(&error);
+			return;
+		}
+	}
+}
+
+static void
+openvk_chat_topic_cb(OpenVkConnection *conn, const gchar *body, gsize len,
+                     const gchar *error, gpointer user_data)
+{
+	OpenVkChatTopicRequest *request = user_data;
+	gint chat_id = (request != NULL) ? request->chat_id : 0;
+
+	if (request != NULL && conn != NULL && conn->chat_topic_requests != NULL)
+		conn->chat_topic_requests = g_list_remove(conn->chat_topic_requests,
+		                                          request);
+	const gchar *title = (request != NULL) ? request->title : NULL;
+	PurpleConnection *gc;
+	PurpleConversation *conv;
+	PurpleConvChat *chat;
+	gchar *self_name;
+	gchar *id_string;
+	cJSON *root;
+	gint code = 0;
+	gchar *api_message = NULL;
+	gboolean needs_validation = FALSE;
+
+	if (conn == NULL || conn->closing) {
+		if (request != NULL) {
+			g_free(request->title);
+			g_free(request);
+		}
+		return;
+	}
+	gc = conn->gc;
+	if (gc == NULL) {
+		if (request != NULL) {
+			g_free(request->title);
+			g_free(request);
+		}
+		return;
+	}
+
+	if (error != NULL) {
+		openvk_chat_op_fail(conn, "Could not change the OpenVK chat title.",
+		                    "change the title of", chat_id,
+		                    OPENVK_ERROR_CLASS_TRANSPORT, 0, error);
+		if (request != NULL) {
+			g_free(request->title);
+			g_free(request);
+		}
+		return;
+	}
+
+	root = openvk_json_parse(body, len);
+	if (root == NULL || !cJSON_IsObject(root)) {
+		cJSON_Delete(root);
+		openvk_chat_op_fail(conn, "Could not change the OpenVK chat title.",
+		                    "change the title of", chat_id,
+		                    OPENVK_ERROR_CLASS_INVALID, 0, NULL);
+		if (request != NULL) {
+			g_free(request->title);
+			g_free(request);
+		}
+		return;
+	}
+
+	if (openvk_json_check_error(root, &code, &api_message,
+	                            &needs_validation)) {
+		/* The code is kept together with the server text (DX-10). */
+		openvk_chat_op_fail(conn, "Could not change the OpenVK chat title.",
+		                    "change the title of", chat_id,
+		                    OPENVK_ERROR_CLASS_API, code, api_message);
+		g_free(api_message);
+		cJSON_Delete(root);
+		if (request != NULL) {
+			g_free(request->title);
+			g_free(request);
+		}
+		return;
+	}
+
+	cJSON_Delete(root);
+
+	if (title != NULL) {
+		PurpleChat *saved;
+		gchar *name = openvk_chat_internal_name(chat_id);
+
+		saved = openvk_find_blist_chat(conn->account, name);
+		g_free(name);
+		if (saved != NULL) {
+			purple_blist_alias_chat(saved, title);
+			g_hash_table_replace(purple_chat_get_components(saved),
+			                     g_strdup("title"), g_strdup(title));
+		}
+		id_string = openvk_chat_id_to_string(chat_id);
+		g_hash_table_replace(conn->chats, g_strdup(id_string),
+		                     g_strdup(title));
+		g_free(id_string);
+	}
+
+	conv = purple_find_chat(gc, chat_id);
+	if (conv != NULL) {
+		if (title != NULL)
+			purple_conversation_set_title(conv, title);
+		chat = purple_conversation_get_chat_data(conv);
+		self_name = openvk_peer_user_name(conn->user_id);
+		if (chat != NULL)
+			openvk_chat_set_id_topic(chat, self_name != NULL ? self_name : "me");
+		g_free(self_name);
+	}
+
+	purple_notify_info(gc, "OpenVK", "Chat title changed.",
+	                   "The new title was accepted by OpenVK.");
+
+	if (request != NULL) {
+		g_free(request->title);
+		g_free(request);
+	}
 }
 
 static PurpleRoomlist *
@@ -381,7 +827,7 @@ PurplePluginProtocolInfo openvk_prpl_info = {
 	.status_text = NULL,
 	.tooltip_text = openvk_tooltip_text,
 	.status_types = openvk_status_types,
-	.blist_node_menu = NULL,
+	.blist_node_menu = openvk_blist_node_menu,
 	.chat_info = openvk_chat_info,
 	.chat_info_defaults = openvk_chat_info_defaults,
 	.login = openvk_login,
@@ -405,7 +851,7 @@ PurplePluginProtocolInfo openvk_prpl_info = {
 	.join_chat = openvk_join_chat,
 	.reject_chat = NULL,
 	.get_chat_name = openvk_get_chat_name,
-	.chat_invite = NULL,
+	.chat_invite = openvk_chat_invite,
 	.chat_leave = openvk_chat_leave,
 	.chat_whisper = NULL,
 	.chat_send = openvk_chat_send,
@@ -423,7 +869,7 @@ PurplePluginProtocolInfo openvk_prpl_info = {
 	.remove_group = NULL,
 	.get_cb_real_name = NULL,
 	.set_chat_topic = openvk_set_chat_topic,
-	.find_blist_chat = NULL,
+	.find_blist_chat = openvk_find_blist_chat,
 	.roomlist_get_list = openvk_roomlist_get_list,
 	.roomlist_cancel = openvk_roomlist_cancel,
 	.roomlist_expand_category = openvk_roomlist_expand_category,

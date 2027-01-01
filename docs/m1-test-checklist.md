@@ -16,9 +16,10 @@ Current status:
 - Real token login: not run. Token mode is covered by the mock server.
 - Real 2FA: not run. The test account does not have 2FA enabled.
 - Windows debug-log leak check and final screenshot: not recorded.
-- Exact Windows DLL build used for the real login: not recorded; the current
-  `win7share/openvk.dll` is the latest 32-bit Windows build from this
-  repository.
+- Exact Windows DLL build used for the real login: not recorded; the then-current
+  copy in the development machine's local Windows test share (referred to in
+  old notes as `win7share`, not part of this repository) was the latest 32-bit
+  build from this repository.
 
 ## Linux build and automated tests
 
@@ -126,8 +127,9 @@ Recorded result:
 - Password mode connected a real OpenVK account in Pidgin on Windows 7.
 - Pidgin showed **Доступен**; the user reported no errors.
 - The test account does not have 2FA enabled.
-- The exact DLL build used was not recorded. The current
-  `win7share/openvk.dll` is the latest 32-bit build from this repository.
+- The exact DLL build used was not recorded. The then-current copy in the
+  development machine's local Windows test share (`win7share`, not part of
+  this repository) was the latest 32-bit build from this repository.
 - Token mode, wrong-password, revoked-token, debug-log, and screenshot checks
   were not part of this run.
 
@@ -178,8 +180,9 @@ In the Windows 7 VM:
 
 1. Close Pidgin.
 2. Copy `openvk.dll` to `%APPDATA%\.purple\plugins\openvk.dll`.
-3. Install the three exact-size protocol icons (the test share's
-   `install-openvk-test.cmd` does this).
+3. Install the three exact-size protocol icons (manually, or with your own
+   copy command; the development machine used a private test-share script
+   that is not part of this repository).
 4. Start Pidgin from a command prompt with `pidgin.exe -d`.
 5. Add an OpenVK account with `https://api.openvk.org`.
 6. Test password login. This passed on 2026-10-24: Pidgin showed **Доступен**.
@@ -193,11 +196,21 @@ In the Windows 7 VM:
     private messages in the screenshot. Not recorded for the 2026-10-24 run.
 
 Optional: run the mock server on the Linux host and use
-`http://<host-ip>:18080` from the VM. Start it with
-`python3 tests/mock-server.py --host 0.0.0.0 --port 18080` so it accepts
-connections from the VM. This exercises the non-local plain-HTTP warning and
-lets the Windows build be tested without a real account. Bind it only on a
-trusted LAN and stop it after testing; it accepts fixed test credentials.
+`http://<lan-ip>:18080` from the VM. The wildcard bind alone is not
+enough: the mock must also advertise an address the guest can reach, so
+start it with both:
+
+```sh
+python3 tests/mock-server.py --host 0.0.0.0 --port 18080 \
+    --advertise http://<lan-ip>:18080
+```
+
+Replacing `<lan-ip>` with your Linux host's actual LAN address shown by
+`ip -4 addr show`. This exercises the non-local plain-HTTP warning and
+lets the Windows build be tested without a real account. See "Running the
+mock for the Windows VM" in `tests/README.md` for the firewall and
+guest-side checks. Bind it only on a trusted LAN and stop it after
+testing; it accepts fixed test credentials.
 
 ## Out of scope for M1
 

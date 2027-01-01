@@ -36,16 +36,15 @@ openvk_init(PurplePlugin *plugin)
 	openvk_prpl_init();
 
 	purple_debug_info(OPENVK_DEBUG_CATEGORY,
-	                  "plugin initialized (version %s)", OPENVK_VERSION);
-	purple_debug_info(OPENVK_DEBUG_CATEGORY,
-	                  "plugin initialized (version %s)", OPENVK_VERSION);
+	                  "plugin initialized (version %s)\n",
+	                  OPENVK_VERSION);
 }
 
 static void
 openvk_destroy(PurplePlugin *plugin)
 {
 	(void)plugin;
-	purple_debug_info(OPENVK_DEBUG_CATEGORY, "plugin destroyed");
+	purple_debug_info(OPENVK_DEBUG_CATEGORY, "plugin destroyed\n");
 }
 
 static PurplePluginInfo info = {

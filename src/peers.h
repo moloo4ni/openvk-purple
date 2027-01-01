@@ -29,6 +29,8 @@ struct _OpenVkPeer {
 	gchar *alias;
 	gchar *photo_100;
 	gchar *photo_200;
+	gchar *avatar_url_active;
+	gint64 chat_id;
 	gboolean is_group;
 	gboolean online;
 	gboolean has_online;
@@ -45,6 +47,8 @@ OpenVkPeer *openvk_peer_ensure_user(OpenVkConnection *conn, gint64 user_id);
 OpenVkPeer *openvk_peer_ensure_group(OpenVkConnection *conn, gint64 group_id);
 OpenVkPeer *openvk_peer_cache_user(OpenVkConnection *conn, cJSON *user);
 OpenVkPeer *openvk_peer_cache_group(OpenVkConnection *conn, cJSON *group);
+void openvk_peer_cache_chat_photo(OpenVkConnection *conn, gint64 chat_id,
+                                  cJSON *settings, gboolean complete);
 
 void openvk_peer_show_buddy(OpenVkConnection *conn, OpenVkPeer *peer);
 void openvk_peer_update_blist(OpenVkConnection *conn, OpenVkPeer *peer);

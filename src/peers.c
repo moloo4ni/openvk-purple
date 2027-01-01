@@ -20,7 +20,10 @@
 
 #include "peers.h"
 
+#include "conversations.h"
+#include "diag.h"
 #include "http.h"
+
 
 #include <libpurple/blist.h>
 #include <libpurple/buddyicon.h>
@@ -33,6 +36,8 @@
 #define OPENVK_BUDDY_GROUP "OpenVK"
 #define OPENVK_AVATAR_MAX_BYTES (512 * 1024)
 #define OPENVK_AVATAR_MAX_ACTIVE 3
+#define OPENVK_CHAT_AVATAR_HASH "openvk-avatar-sha256"
+#define OPENVK_CHAT_AVATAR_URL "openvk-avatar-url"
 
 static void openvk_peer_request_avatar(OpenVkConnection *conn,
                                        OpenVkPeer *peer);
@@ -48,6 +53,7 @@ openvk_peer_free(OpenVkPeer *peer)
 	g_free(peer->alias);
 	g_free(peer->photo_100);
 	g_free(peer->photo_200);
+	g_free(peer->avatar_url_active);
 	g_free(peer);
 }
 
@@ -509,6 +515,116 @@ openvk_peer_avatar_url(OpenVkConnection *conn, OpenVkPeer *peer)
 	return NULL;
 }
 
+/* Find by account and numeric component, never keep a PurpleChat across HTTP. */
+static PurpleBlistNode *
+openvk_peer_chat_node(OpenVkConnection *conn, OpenVkPeer *peer)
+{
+	return (PurpleBlistNode *)openvk_find_blist_chat(conn->account, peer->name);
+}
+
+static void
+openvk_peer_chat_forget_icon(PurpleBlistNode *node)
+{
+	purple_blist_node_remove_setting(node, OPENVK_CHAT_AVATAR_HASH);
+	purple_blist_node_remove_setting(node, OPENVK_CHAT_AVATAR_URL);
+}
+
+/* Hash the actual cached bytes, including after a restart or a local change. */
+static gboolean
+openvk_peer_chat_owns_icon(PurpleBlistNode *node, gboolean *has_icon)
+{
+	PurpleStoredImage *image = purple_buddy_icons_node_find_custom_icon(node);
+	const gchar *saved = purple_blist_node_get_string(node, OPENVK_CHAT_AVATAR_HASH);
+	gchar *hash = NULL;
+	gboolean owned;
+
+	*has_icon = image != NULL || purple_buddy_icons_node_has_custom_icon(node);
+	if (image != NULL)
+		hash = g_compute_checksum_for_data(G_CHECKSUM_SHA256,
+		    purple_imgstore_get_data(image), purple_imgstore_get_size(image));
+	owned = saved != NULL && hash != NULL && strcmp(saved, hash) == 0;
+	g_free(hash);
+	if (image != NULL)
+		purple_imgstore_unref(image);
+	if (!owned)
+		openvk_peer_chat_forget_icon(node);
+	return owned;
+}
+
+static gboolean
+openvk_peer_chat_can_download(OpenVkConnection *conn, OpenVkPeer *peer,
+                               const gchar *url)
+{
+	PurpleBlistNode *node = openvk_peer_chat_node(conn, peer);
+	gboolean has_icon;
+	gboolean owned;
+
+	if (node == NULL)
+		return FALSE;
+	owned = openvk_peer_chat_owns_icon(node, &has_icon);
+	if (has_icon && !owned)
+		return FALSE;
+	return !(owned && g_strcmp0(url, purple_blist_node_get_string(
+	    node, OPENVK_CHAT_AVATAR_URL)) == 0);
+}
+
+void
+openvk_peer_cache_chat_photo(OpenVkConnection *conn, gint64 chat_id,
+                             cJSON *settings, gboolean complete)
+{
+	OpenVkPeer *peer;
+	PurpleBlistNode *node;
+	cJSON *photo;
+	cJSON *small;
+	cJSON *large;
+	const gchar *url;
+	gchar *name;
+
+	if (conn == NULL || conn->closing || chat_id <= 0 || chat_id > G_MAXINT)
+		return;
+	photo = cJSON_GetObjectItemCaseSensitive(settings, "photo");
+	small = cJSON_GetObjectItemCaseSensitive(settings, "photo_100");
+	large = cJSON_GetObjectItemCaseSensitive(settings, "photo_200");
+	if (small == NULL)
+		small = cJSON_GetObjectItemCaseSensitive(photo, "photo_100");
+	if (large == NULL)
+		large = cJSON_GetObjectItemCaseSensitive(photo, "photo_200");
+	if (!complete && photo == NULL && small == NULL && large == NULL)
+		return;
+	/* Malformed fields are not evidence that the server removed an icon. */
+	if ((small != NULL && !cJSON_IsString(small) && !cJSON_IsNull(small)) ||
+	    (large != NULL && !cJSON_IsString(large) && !cJSON_IsNull(large)) ||
+	    (photo != NULL && !cJSON_IsObject(photo) && !cJSON_IsNull(photo)))
+		return;
+	url = cJSON_IsString(small) && *small->valuestring != '\0' ? small->valuestring :
+	      cJSON_IsString(large) && *large->valuestring != '\0' ? large->valuestring : NULL;
+	if (!complete && cJSON_IsObject(photo) && small == NULL && large == NULL)
+		return;
+
+	name = g_strdup_printf("#chat%" G_GINT64_FORMAT, chat_id);
+	peer = openvk_peer_ensure(conn, name, FALSE);
+	g_free(name);
+	if (peer == NULL)
+		return;
+	peer->chat_id = chat_id;
+	if (g_strcmp0(peer->photo_100, url) != 0) {
+		g_free(peer->photo_100);
+		peer->photo_100 = g_strdup(url);
+		peer->avatar_done = FALSE;
+	}
+	if (url != NULL) {
+		openvk_peer_request_avatar(conn, peer);
+		return;
+	}
+	node = openvk_peer_chat_node(conn, peer);
+	if (node != NULL) {
+		gboolean has_icon;
+		if (openvk_peer_chat_owns_icon(node, &has_icon))
+			purple_buddy_icons_node_set_custom_icon(node, NULL, 0);
+		openvk_peer_chat_forget_icon(node);
+	}
+}
+
 static gboolean
 openvk_peer_is_image(const gchar *body, gsize len)
 {
@@ -537,27 +653,38 @@ openvk_peer_avatar_cb(OpenVkConnection *conn, const gchar *body,
 {
 	OpenVkPeer *peer = user_data;
 	const gchar *checksum;
+	gchar *url;
 
-	if (conn == NULL || peer == NULL)
+	if (conn == NULL || peer == NULL || conn->closing)
 		return;
 
 	if (conn->avatar_active > 0)
 		conn->avatar_active--;
 	peer->avatar_active = FALSE;
 	peer->avatar_done = TRUE;
+	url = openvk_peer_avatar_url(conn, peer);
+	if (peer->chat_id > 0 && g_strcmp0(url, peer->avatar_url_active) != 0) {
+		peer->avatar_done = FALSE;
+		g_free(url);
+		openvk_peer_request_avatar(conn, peer);
+		openvk_peer_avatar_pump(conn);
+		return;
+	}
+	g_free(url);
 
 	if (error != NULL) {
-		purple_debug_info(OPENVK_DEBUG_CATEGORY,
-		                  "avatar download failed for %s: %s", peer->name,
-		                  error);
+		purple_debug_warning(
+		    OPENVK_DEBUG_CATEGORY,
+		    "avatar: download failed for %s (network error): %s\n",
+		    peer->name, error);
 		openvk_peer_avatar_pump(conn);
 		return;
 	}
 
 	if (body == NULL || body_len == 0 || body_len > OPENVK_AVATAR_MAX_BYTES ||
 	    !openvk_peer_is_image(body, body_len)) {
-		purple_debug_info(OPENVK_DEBUG_CATEGORY,
-		                  "avatar response rejected for %s", peer->name);
+		purple_debug_warning(OPENVK_DEBUG_CATEGORY,
+		                  "avatar: response rejected for %s\n", peer->name);
 		openvk_peer_avatar_pump(conn);
 		return;
 	}
@@ -565,12 +692,33 @@ openvk_peer_avatar_cb(OpenVkConnection *conn, const gchar *body,
 	checksum = (peer->photo_100 != NULL && *peer->photo_100 != '\0')
 	               ? peer->photo_100
 	               : peer->photo_200;
-	purple_buddy_icons_set_for_user(conn->account, peer->name,
-	                                g_memdup(body, body_len), body_len,
-	                                checksum);
+	if (peer->chat_id > 0) {
+		PurpleBlistNode *node;
+		gchar *hash;
 
-	purple_debug_info(OPENVK_DEBUG_CATEGORY, "avatar updated for %s",
-	                  peer->name);
+		if (!openvk_account_get_download_avatars(conn->account) ||
+		    !openvk_peer_chat_can_download(conn, peer, peer->avatar_url_active)) {
+			openvk_peer_avatar_pump(conn);
+			return;
+		}
+		node = openvk_peer_chat_node(conn, peer);
+		hash = g_compute_checksum_for_data(G_CHECKSUM_SHA256,
+		                                  (const guchar *)body, body_len);
+		/* libpurple owns this copy; the HTTP response remains borrowed. */
+		if (purple_buddy_icons_node_set_custom_icon(node, g_memdup(body, body_len),
+		                                            body_len) != NULL) {
+			purple_blist_node_set_string(node, OPENVK_CHAT_AVATAR_HASH, hash);
+			purple_blist_node_set_string(node, OPENVK_CHAT_AVATAR_URL,
+			                             peer->avatar_url_active);
+		}
+		g_free(hash);
+	} else {
+		purple_buddy_icons_set_for_user(conn->account, peer->name,
+		                                g_memdup(body, body_len), body_len,
+		                                checksum);
+	}
+
+	openvk_debug_verbose(conn, "avatar: updated for %s\n", peer->name);
 	openvk_peer_avatar_pump(conn);
 }
 
@@ -593,24 +741,32 @@ openvk_peer_avatar_pump(OpenVkConnection *conn)
 			continue;
 
 		url = openvk_peer_avatar_url(conn, peer);
-		if (url == NULL) {
-			peer->avatar_done = TRUE;
+		if (url == NULL || !openvk_account_get_download_avatars(conn->account) ||
+		    (peer->chat_id > 0 && !openvk_peer_chat_can_download(conn, peer, url))) {
+			g_free(url);
 			continue;
 		}
 
+		g_free(peer->avatar_url_active);
+		peer->avatar_url_active = g_strdup(url);
 		peer->avatar_active = TRUE;
 		conn->avatar_active++;
 
-		if (!openvk_http_get(conn, url, "image/*", OPENVK_HTTP_TIMEOUT_SECONDS,
-		                     openvk_peer_avatar_cb, peer, &error)) {
+		if (!(peer->chat_id > 0
+		          ? openvk_http_get_image(conn, url, OPENVK_HTTP_TIMEOUT_SECONDS,
+		                                   openvk_peer_avatar_cb, peer, &error)
+		          : openvk_http_get(conn, url, "image/*", OPENVK_HTTP_TIMEOUT_SECONDS,
+		                             openvk_peer_avatar_cb, peer, &error))) {
 			peer->avatar_active = FALSE;
 			peer->avatar_done = TRUE;
 			if (conn->avatar_active > 0)
 				conn->avatar_active--;
-			purple_debug_info(OPENVK_DEBUG_CATEGORY,
-			                  "could not start avatar download: %s",
-			                  error != NULL ? error->message
-			                                : "unknown error");
+			purple_debug_warning(
+			    OPENVK_DEBUG_CATEGORY,
+			    "avatar: could not start download for %s (request "
+			    "error): %s\n",
+			    peer->name,
+			    error != NULL ? error->message : "unknown error");
 			g_clear_error(&error);
 		}
 
@@ -624,7 +780,17 @@ openvk_peer_request_avatar(OpenVkConnection *conn, OpenVkPeer *peer)
 	if (conn == NULL || peer == NULL || conn->avatar_queue == NULL)
 		return;
 
-	if (!openvk_account_get_download_avatars(conn->account))
+	if (peer->chat_id > 0) {
+		gchar *url = openvk_peer_avatar_url(conn, peer);
+		gboolean download = openvk_peer_chat_can_download(conn, peer, url);
+		g_free(url);
+		if (!download)
+			return;
+		/* A failed chat download may retry on the next metadata refresh. */
+		peer->avatar_done = FALSE;
+	}
+
+	if (conn->closing || !openvk_account_get_download_avatars(conn->account))
 		return;
 
 	if (peer->avatar_queued || peer->avatar_active || peer->avatar_done)

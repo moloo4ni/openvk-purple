@@ -22,8 +22,6 @@
 
 #include <string.h>
 
-#define OPENVK_JSON_MAX_SIZE (8 * 1024 * 1024)
-
 cJSON *
 openvk_json_parse(const char *body, gsize len)
 {
@@ -187,6 +185,11 @@ openvk_json_get_int64(cJSON *object, const gchar *key, gint64 fallback)
 
 	if (cJSON_IsNumber(item))
 		return (gint64)item->valuedouble;
+
+	if (cJSON_IsTrue(item))
+		return 1;
+	if (cJSON_IsFalse(item))
+		return 0;
 
 	if (cJSON_IsString(item) && item->valuestring != NULL) {
 		gchar *end = NULL;

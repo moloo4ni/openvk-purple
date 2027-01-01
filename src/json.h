@@ -25,6 +25,16 @@
 
 #include "cJSON.h"
 
+/*
+ * The single shared limit for API payloads.  Both the JSON parser
+ * (openvk_json_parse) and the HTTP transport (src/http.c) use it, so no
+ * response can be rejected by the transport while still being acceptable
+ * for parsing.  libpurple's own default URL-fetch limit (512 KiB) is far
+ * below this, which is why the HTTP transport has to pass its own bound
+ * explicitly.
+ */
+#define OPENVK_JSON_MAX_SIZE ((gsize)8 * 1024 * 1024)
+
 cJSON *openvk_json_parse(const char *body, gsize len);
 
 /*

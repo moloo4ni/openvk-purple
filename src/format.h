@@ -29,4 +29,12 @@ gchar *openvk_format_vk_text(const gchar *text);
 gchar *openvk_format_attachments(cJSON *attachments);
 gchar *openvk_format_message(const gchar *text, cJSON *attachments);
 
+/*
+ * Convert the outgoing HTML markup that a Pidgin conversation passes to
+ * the prpl into the plain text expected by the OpenVK API (messages.send
+ * "message" parameter).  NULL is mapped to an empty string.  The result
+ * must be freed with g_free().
+ */
+gchar *openvk_format_outgoing_plain(const gchar *markup);
+
 #endif /* OPENVK_FORMAT_H */

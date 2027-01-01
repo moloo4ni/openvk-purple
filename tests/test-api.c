@@ -158,12 +158,91 @@ test_method_request(void)
 	    &conn, "messages.getConversations", query->str, NULL, NULL, &error));
 	g_assert(error == NULL);
 	g_assert_cmpstr(last_url, ==,
-	                "https://api.openvk.org/method/messages.getConversations"
-	                "?v=5.131&offset=0&fields=photo_100%2Conline");
-	g_assert_cmpstr(last_form, ==, "");
+	                "https://api.openvk.org/method/messages.getConversations");
+	g_assert_cmpstr(last_form, ==, "v=5.131&offset=0&fields=photo_100%2Conline");
 	g_assert_cmpstr(last_bearer, ==, "test-token");
 
 	g_string_free(query, TRUE);
+
+	g_free(last_url);
+	g_free(last_form);
+	g_free(last_bearer);
+	last_url = NULL;
+	last_form = NULL;
+	last_bearer = NULL;
+}
+
+static void
+test_chat_user_methods(void)
+{
+	OpenVkConnection conn = {0};
+	GError *error = NULL;
+
+	conn.api_base = (gchar *)"https://api.openvk.org";
+	conn.api_version = (gchar *)"5.131";
+	conn.token = (gchar *)"test-token";
+
+	g_assert(openvk_api_chat_add_user(&conn, 123, 7, NULL, NULL, &error));
+	g_assert(error == NULL);
+	g_assert_cmpstr(last_url, ==,
+	                "https://api.openvk.org/method/messages.addChatUser");
+	g_assert_cmpstr(last_form, ==, "v=5.131&chat_id=123&user_id=7");
+	g_assert(strstr(last_url, "peer_id=") == NULL);
+
+	g_free(last_url);
+	g_free(last_form);
+	g_free(last_bearer);
+	last_url = NULL;
+	last_form = NULL;
+	last_bearer = NULL;
+
+	g_assert(openvk_api_chat_remove_user(&conn, 123, 42, NULL, NULL, &error));
+	g_assert(error == NULL);
+	g_assert_cmpstr(last_url, ==,
+	                "https://api.openvk.org/method/messages.removeChatUser");
+	g_assert_cmpstr(last_form, ==, "v=5.131&chat_id=123&user_id=42");
+	g_assert(strstr(last_url, "peer_id=") == NULL);
+
+	g_free(last_url);
+	g_free(last_form);
+	g_free(last_bearer);
+	last_url = NULL;
+	last_form = NULL;
+	last_bearer = NULL;
+}
+
+static void
+test_chat_send_params(void)
+{
+	OpenVkConnection conn = {0};
+	GError *error = NULL;
+
+	conn.api_base = (gchar *)"https://api.openvk.org";
+	conn.api_version = (gchar *)"5.131";
+	conn.token = (gchar *)"test-token";
+
+	g_assert(openvk_api_messages_send(&conn, 2000000123LL, "hello world", 99,
+	                                  NULL, NULL, &error));
+	g_assert(error == NULL);
+	g_assert_cmpstr(last_url, ==,
+	                "https://api.openvk.org/method/messages.send");
+	g_assert_cmpstr(last_form, ==,
+	                "v=5.131&peer_id=2000000123&message=hello%20world"
+	                "&random_id=99");
+
+	g_free(last_url);
+	g_free(last_form);
+	g_free(last_bearer);
+	last_url = NULL;
+	last_form = NULL;
+	last_bearer = NULL;
+
+	g_assert(openvk_api_chat_get_conversation_members(
+	    &conn, 2000000123LL, TRUE, NULL, NULL, &error));
+	g_assert(error == NULL);
+	g_assert_cmpstr(last_url, ==,
+	                "https://api.openvk.org/method/messages.getConversationMembers");
+	g_assert_cmpstr(last_form, ==, "v=5.131&peer_id=2000000123&extended=1");
 
 	g_free(last_url);
 	g_free(last_form);
@@ -201,6 +280,8 @@ main(int argc, char **argv)
 	g_test_add_func("/api/version", test_api_version);
 	g_test_add_func("/api/local-base", test_local_base);
 	g_test_add_func("/api/method-request", test_method_request);
+	g_test_add_func("/api/chat-user-methods", test_chat_user_methods);
+	g_test_add_func("/api/chat-send-params", test_chat_send_params);
 
 	return g_test_run();
 }

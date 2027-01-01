@@ -53,8 +53,8 @@ gboolean openvk_api_append_pair(GString *out, const gchar *key,
 
 /*
  * Call a regular API method through POST with the bearer token.  query is an
- * already encoded query string without the leading '?'.  The API version is
- * added automatically.
+ * already encoded form string without a leading '?', sent in the POST body.
+ * The API version is added automatically; parameters are not re-encoded.
  */
 gboolean openvk_api_method_request(OpenVkConnection *conn,
                                    const gchar *method, const gchar *query,
@@ -86,5 +86,29 @@ gboolean openvk_api_messages_mark_as_read(OpenVkConnection *conn,
                                          gboolean mark_conversation_as_read,
                                          OpenVkHttpCallback callback,
                                          gpointer user_data, GError **error);
+
+
+gboolean openvk_api_chat_get_conversation_members(OpenVkConnection *conn,
+                                                  gint64 peer_id,
+                                                  gboolean extended,
+                                                  OpenVkHttpCallback callback,
+                                                  gpointer user_data,
+                                                  GError **error);
+
+
+gboolean openvk_api_chat_remove_user(OpenVkConnection *conn, gint64 chat_id,
+                                     gint64 user_id,
+                                     OpenVkHttpCallback callback,
+                                     gpointer user_data, GError **error);
+
+gboolean openvk_api_chat_add_user(OpenVkConnection *conn, gint64 chat_id,
+                                  gint64 user_id,
+                                  OpenVkHttpCallback callback,
+                                  gpointer user_data, GError **error);
+
+gboolean openvk_api_chat_edit_title(OpenVkConnection *conn, gint64 chat_id,
+                                    const gchar *title,
+                                    OpenVkHttpCallback callback,
+                                    gpointer user_data, GError **error);
 
 #endif /* OPENVK_API_H */

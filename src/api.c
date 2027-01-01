@@ -106,8 +106,7 @@ openvk_api_method_is_valid(const gchar *method)
 }
 
 static gchar *
-openvk_api_method_url(OpenVkConnection *conn, const gchar *method,
-                      const gchar *query)
+openvk_api_method_url(OpenVkConnection *conn, const gchar *method)
 {
 	gchar *url;
 
@@ -116,13 +115,7 @@ openvk_api_method_url(OpenVkConnection *conn, const gchar *method,
 	    !openvk_api_method_is_valid(method))
 		return NULL;
 
-	if (query != NULL && *query != '\0') {
-		url = g_strdup_printf("%s/method/%s?v=%s&%s", conn->api_base,
-		                      method, conn->api_version, query);
-	} else {
-		url = g_strdup_printf("%s/method/%s?v=%s", conn->api_base, method,
-		                      conn->api_version);
-	}
+	url = g_strdup_printf("%s/method/%s", conn->api_base, method);
 
 	if (url != NULL && strlen(url) > OPENVK_API_MAX_URL) {
 		g_free(url);
@@ -439,6 +432,7 @@ openvk_api_method_request(OpenVkConnection *conn, const gchar *method,
                           gpointer user_data, GError **error)
 {
 	gchar *url;
+	GString *form;
 	gboolean result;
 
 	g_return_val_if_fail(conn != NULL, FALSE);
@@ -449,17 +443,24 @@ openvk_api_method_request(OpenVkConnection *conn, const gchar *method,
 		return FALSE;
 	}
 
-	url = openvk_api_method_url(conn, method, query);
+	url = openvk_api_method_url(conn, method);
 	if (url == NULL) {
 		g_set_error(error, OPENVK_API_ERROR, 0,
 		            "Could not build the OpenVK API request URL.");
 		return FALSE;
 	}
 
-	result = openvk_http_post(conn, url, "", conn->token,
+	form = g_string_new(NULL);
+	openvk_api_append_pair(form, "v", conn->api_version);
+	if (query != NULL && *query != '\0') {
+		g_string_append_c(form, '&');
+		g_string_append(form, query);
+	}
+	result = openvk_http_post(conn, url, form->str, conn->token,
 	                          OPENVK_HTTP_TIMEOUT_SECONDS, callback, user_data,
 	                          error);
 
+	g_string_free(form, TRUE);
 	g_free(url);
 	return result;
 }
@@ -590,6 +591,97 @@ openvk_api_messages_mark_as_read(OpenVkConnection *conn, gint64 peer_id,
         openvk_api_append_pair(query, "start_message_id", start);
 
     result = openvk_api_method_request(conn, "messages.markAsRead", query->str,
+                                      callback, user_data, error);
+    g_string_free(query, TRUE);
+    return result;
+}
+
+
+gboolean
+openvk_api_chat_get_conversation_members(OpenVkConnection *conn, gint64 peer_id,
+                                         gboolean extended,
+                                         OpenVkHttpCallback callback,
+                                         gpointer user_data, GError **error)
+{
+    GString *query;
+    gchar peer[64];
+    gboolean result;
+
+    g_snprintf(peer, sizeof(peer), "%" G_GINT64_FORMAT, peer_id);
+
+    query = g_string_new(NULL);
+    openvk_api_append_pair(query, "peer_id", peer);
+    openvk_api_append_pair(query, "extended", extended ? "1" : "0");
+
+    result = openvk_api_method_request(conn, "messages.getConversationMembers",
+                                      query->str, callback, user_data, error);
+    g_string_free(query, TRUE);
+    return result;
+}
+
+
+gboolean
+openvk_api_chat_remove_user(OpenVkConnection *conn, gint64 chat_id,
+                            gint64 user_id, OpenVkHttpCallback callback,
+                            gpointer user_data, GError **error)
+{
+    GString *query;
+    gchar chat[64];
+    gchar user[64];
+    gboolean result;
+
+    g_snprintf(chat, sizeof(chat), "%" G_GINT64_FORMAT, chat_id);
+    g_snprintf(user, sizeof(user), "%" G_GINT64_FORMAT, user_id);
+
+    query = g_string_new(NULL);
+    openvk_api_append_pair(query, "chat_id", chat);
+    openvk_api_append_pair(query, "user_id", user);
+
+    result = openvk_api_method_request(conn, "messages.removeChatUser",
+                                      query->str, callback, user_data, error);
+    g_string_free(query, TRUE);
+    return result;
+}
+
+gboolean
+openvk_api_chat_add_user(OpenVkConnection *conn, gint64 chat_id, gint64 user_id,
+                         OpenVkHttpCallback callback, gpointer user_data,
+                         GError **error)
+{
+    GString *query;
+    gchar chat[64];
+    gchar user[64];
+    gboolean result;
+
+    g_snprintf(chat, sizeof(chat), "%" G_GINT64_FORMAT, chat_id);
+    g_snprintf(user, sizeof(user), "%" G_GINT64_FORMAT, user_id);
+
+    query = g_string_new(NULL);
+    openvk_api_append_pair(query, "chat_id", chat);
+    openvk_api_append_pair(query, "user_id", user);
+
+    result = openvk_api_method_request(conn, "messages.addChatUser", query->str,
+                                      callback, user_data, error);
+    g_string_free(query, TRUE);
+    return result;
+}
+
+gboolean
+openvk_api_chat_edit_title(OpenVkConnection *conn, gint64 chat_id,
+                           const gchar *title, OpenVkHttpCallback callback,
+                           gpointer user_data, GError **error)
+{
+    GString *query;
+    gchar chat[64];
+    gboolean result;
+
+    g_snprintf(chat, sizeof(chat), "%" G_GINT64_FORMAT, chat_id);
+
+    query = g_string_new(NULL);
+    openvk_api_append_pair(query, "chat_id", chat);
+    openvk_api_append_pair(query, "title", title != NULL ? title : "");
+
+    result = openvk_api_method_request(conn, "messages.editChat", query->str,
                                       callback, user_data, error);
     g_string_free(query, TRUE);
     return result;

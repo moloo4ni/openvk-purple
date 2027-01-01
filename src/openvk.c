@@ -26,6 +26,7 @@
 #include "longpoll.h"
 #include "messages.h"
 #include "peers.h"
+#include "prpl.h"
 
 #include <libpurple/conversation.h>
 #include <libpurple/debug.h>
@@ -50,6 +51,10 @@ openvk_connection_new(PurpleConnection *gc)
 	openvk_peers_init(conn);
 	openvk_conversations_init(conn);
 	openvk_messages_init(conn);
+	conn->chat_refresh_generations = NULL;
+	conn->chat_topic_requests = NULL;
+	conn->chat_refresh_requests = NULL;
+	conn->chat_leave_requests = NULL;
 
 	gc->proto_data = conn;
 	return conn;
@@ -62,10 +67,34 @@ openvk_connection_free(OpenVkConnection *conn)
 		return;
 
 	conn->closing = TRUE;
+
+	/*
+	 * Disconnect the signals before anything is freed: the handler instance
+	 * is conn itself, and libpurple keeps the callback registered until it is
+	 * explicitly disconnected.  Passing NULL here would leave a dangling
+	 * handler behind.
+	 */
+	purple_signal_disconnect(
+	    purple_conversations_get_handle(), "conversation-created", conn,
+	    PURPLE_CALLBACK(openvk_messages_conversation_created));
+	purple_signal_disconnect(
+	    purple_conversations_get_handle(), "deleting-conversation", conn,
+	    PURPLE_CALLBACK(openvk_messages_conversation_deleted));
+
 	openvk_http_request_cancel_all(conn);
 	openvk_longpoll_stop(conn);
+	openvk_chat_topic_requests_free(conn);
+	openvk_chat_refresh_requests_free(conn);
+	if (conn->chat_leave_requests != NULL) {
+		g_list_free(conn->chat_leave_requests);
+		conn->chat_leave_requests = NULL;
+	}
 	openvk_conversations_free(conn);
 	openvk_messages_free(conn);
+	if (conn->chat_refresh_generations != NULL) {
+		g_hash_table_destroy(conn->chat_refresh_generations);
+		conn->chat_refresh_generations = NULL;
+	}
 	openvk_peers_free(conn);
 
 	if (conn->gc != NULL && conn->gc->proto_data == conn)
@@ -95,8 +124,8 @@ openvk_connection_error(OpenVkConnection *conn, PurpleConnectionError reason,
 	 * "connection" category, and the description must already be safe:
 	 * it must never contain a password, token, or raw server response.
 	 */
-	purple_debug_info(OPENVK_DEBUG_CATEGORY,
-	                  "connection error (reason %d)", (gint)reason);
+	purple_debug_info(OPENVK_DEBUG_CATEGORY, "connection error (reason %d)\n",
+	                  (gint)reason);
 
 	purple_connection_error_reason(conn->gc, reason, message);
 }
@@ -166,12 +195,16 @@ openvk_login(PurpleAccount *account)
 	purple_connection_set_state(gc, PURPLE_CONNECTING);
 	purple_connection_set_display_name(gc, purple_account_get_username(account));
 
-	purple_debug_info(OPENVK_DEBUG_CATEGORY, "login requested (auth mode %s)",
+	purple_debug_info(OPENVK_DEBUG_CATEGORY, "login requested (auth mode %s)\n",
 	                  openvk_account_get_auth_mode(account));
 
 	purple_signal_connect(purple_conversations_get_handle(),
 	                      "conversation-created", conn,
 	                      PURPLE_CALLBACK(openvk_messages_conversation_created),
+	                      conn);
+	purple_signal_connect(purple_conversations_get_handle(),
+	                      "deleting-conversation", conn,
+	                      PURPLE_CALLBACK(openvk_messages_conversation_deleted),
 	                      conn);
 
 	openvk_auth_start(conn);
@@ -190,12 +223,8 @@ openvk_close(PurpleConnection *gc)
 
 		purple_request_close_with_handle(gc);
 
-		purple_signal_disconnect(purple_conversations_get_handle(),
-		                        "conversation-created", NULL,
-		                        PURPLE_CALLBACK(openvk_messages_conversation_created));
-
 		openvk_connection_free(conn);
 	}
 
-	purple_debug_info(OPENVK_DEBUG_CATEGORY, "connection closed");
+	purple_debug_info(OPENVK_DEBUG_CATEGORY, "connection closed\n");
 }
